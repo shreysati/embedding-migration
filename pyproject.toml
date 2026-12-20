@@ -1,0 +1,52 @@
+[project]
+name = "embedding-migration"
+version = "0.1.0"
+description = "CSC2508 project: serving queries during a partial embedding-model migration"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "sentence-transformers>=3.0",
+    "torch>=2.10",
+    "faiss-cpu>=1.8",
+    "pytrec-eval-terrier>=0.5.6",  # imports as pytrec_eval; has Windows wheels
+    "numpy",
+    "pandas",
+    "requests",
+    "tqdm",
+    "scikit-learn",
+    "matplotlib",
+    "datasets",  # AG News in Week 2
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+package = false  # a project of scripts, not a library to install
+
+# On Windows and Linux, get PyTorch built for CUDA 13.0 (NVIDIA GPUs).
+# Plain PyPI only has a CPU build for Windows. Macs fall back to PyPI.
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true  # only torch comes from here, everything else from PyPI
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]  # pycodestyle, pyflakes, import sorting
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "_path"]
