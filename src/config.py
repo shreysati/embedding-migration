@@ -1,30 +1,27 @@
-"""Project settings: datasets, models, folders and the scores we expect to match."""
+"""Settings shared by everything: datasets, models, folders, and the scores we should match."""
 
 import os
 from pathlib import Path
 
-# Everything lives under the project folder unless PROJECT_ROOT says otherwise.
-# On Colab, point PROJECT_ROOT at a Google Drive folder so downloads and
-# embeddings survive when the runtime resets.
+# set PROJECT_ROOT to keep data somewhere else (tests use this too)
 ROOT = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parent.parent))
-DATA_DIR = ROOT / "data"        # raw BEIR files
-CACHE_DIR = ROOT / "cache"      # saved embeddings
-RESULTS_DIR = ROOT / "results"  # csv files with numbers for the report
+DATA_DIR = ROOT / "data"
+CACHE_DIR = ROOT / "cache"      # embeddings
+RESULTS_DIR = ROOT / "results"
 
 BEIR_URL = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{name}.zip"
 
 DATASETS = ["scifact", "nfcorpus", "fiqa"]
 
-# What each test split should contain, so we notice a bad download.
+# sizes of the test splits, used to spot a broken download
 EXPECTED_SIZES = {
     "scifact": {"docs": 5183, "test_queries": 300},
     "nfcorpus": {"docs": 3633, "test_queries": 323},
     "fiqa": {"docs": 57638, "test_queries": 648},
 }
 
-# A = old model, B1 and B2 = the two upgrades in the proposal.
-# bge wants an instruction in front of each query (not documents);
-# the two sentence-transformers models want nothing.
+# minilm is the old model (A), mpnet and bge are the two upgrades (B1, B2).
+# bge needs this instruction in front of queries only. The other two take plain text.
 MODELS = {
     "minilm": {
         "name": "sentence-transformers/all-MiniLM-L6-v2",
@@ -43,19 +40,17 @@ MODELS = {
     },
 }
 
-# Published nDCG@10 (x100) for a full rebuild. Our numbers should land
-# within about 1.5 points. Sources:
-#   bge: model card MTEB results.
-#   mpnet scifact/fiqa: MTEB numbers quoted in the fin-mpnet-base model card.
-#   minilm scifact/nfcorpus: arXiv 2609.15576, Table A.1.
-#   None = not checked against a source yet; fill in from the MTEB leaderboard.
+# Published nDCG@10 (x100) with every doc in the index. We count anything within 1.5 as a match.
+# minilm and mpnet come from the MTEB results repo (github.com/embeddings-benchmark/results,
+# results/sentence-transformers__<model>/<revision>/<Task>.json, mteb 1.12.75).
+# bge comes from the MTEB numbers on its model card.
 PUBLISHED_NDCG10 = {
-    ("minilm", "scifact"): 64.5,
-    ("minilm", "nfcorpus"): 31.7,
-    ("minilm", "fiqa"): None,
-    ("mpnet", "scifact"): 65.6,
-    ("mpnet", "nfcorpus"): None,
-    ("mpnet", "fiqa"): 50.0,
+    ("minilm", "scifact"): 64.51,
+    ("minilm", "nfcorpus"): 31.59,
+    ("minilm", "fiqa"): 36.87,
+    ("mpnet", "scifact"): 65.57,
+    ("mpnet", "nfcorpus"): 33.29,
+    ("mpnet", "fiqa"): 49.96,
     ("bge", "scifact"): 71.3,
     ("bge", "nfcorpus"): 34.3,
     ("bge", "fiqa"): 40.3,
