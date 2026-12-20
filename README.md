@@ -24,8 +24,8 @@ Course project for CSC2508.
 
 | Stage | Contents | Status |
 | --- | --- | --- |
-| Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | In progress |
-| E0 | Reproduce Drift-Adapter on AG News | Planned |
+| Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | Done: all 9 within 0.1 nDCG@10 of MTEB |
+| E0 | Reproduce Drift-Adapter on AG News | Code ready |
 | E1 | Serving strategies across *p* | Planned |
 | E2 | HNSW effect on translated vectors | Planned |
 | E3 | Re-embedding order | Planned |
@@ -63,6 +63,7 @@ The scripts run in order. Each one can be re-run safely: finished work is skippe
 uv run python scripts/01_download_data.py      # BEIR datasets into data/
 uv run python scripts/02_embed.py              # embeddings into cache/
 uv run python scripts/03_check_baselines.py    # results/baselines.csv, results/hnsw_check.csv
+uv run python scripts/04_reproduce_drift_adapter.py   # E0, results/e0_runs.csv, results/e0_summary.csv
 ```
 
 ### `02_embed.py` options
@@ -78,6 +79,34 @@ uv run python scripts/03_check_baselines.py    # results/baselines.csv, results/
 Embedding is saved in chunks of 5,000 texts, so an interrupted run resumes from the last
 finished chunk. Every chunk and every saved file is checked for NaN values and unit
 length before use.
+
+## E0: Drift-Adapter reproduction
+
+`04_reproduce_drift_adapter.py` follows the setup in Vejendla (2025), MiniLM to MPNet on AG News:
+
+- Database: AG News train articles. Queries: AG News test articles, never used for training.
+- Ground truth: exact top-10 neighbours with MPNet for both queries and database.
+- Index: FAISS HNSW on the MiniLM vectors, M = 32, efConstruction = 200, efSearch = 50.
+- Adapters map MPNet queries into MiniLM space: orthogonal Procrustes (closed form), low-rank
+  affine (rank 64) and a residual MLP (256 hidden, GELU, dropout 0.1). The last two learn a
+  per-dimension output scale and train with AdamW (lr 3e-4, weight decay 0.01, batch 256, up
+  to 50 epochs, early stopping after 5) on MSE, using 20,000 database pairs split 80/20.
+- ARR = adapter recall@10 / recall@10 of MPNet searching its own HNSW index. 5 seeds.
+
+Where this differs from the paper, and why:
+
+| Paper | Here | Reason |
+| --- | --- | --- |
+| 1M database items from the AG News training set | All 120,000 training articles | The training set only has 120,000 |
+| 10,000 test queries | All 7,600 test articles | The test set only has 7,600 |
+| Residual MLP with skip `x` | Skip is a learned linear layer | MiniLM is 384-d and MPNet 768-d, so `x` can't be added directly. The paper doesn't say how it handled this |
+| "Misaligned" baseline | `stale_old_model`: MiniLM queries on the MiniLM index | The paper's baseline isn't defined clearly enough to copy |
+| MRR, method not given | 1/rank of the true nearest neighbour within the top 10 | Our reading |
+
+Latency is reported two ways: one query at a time from Python (includes call overhead) and the
+per-query time when all queries are mapped in one batch.
+
+A sample run for checking things work: `--n-db 20000 --n-queries 2000`.
 
 ## Data and models
 
@@ -126,15 +155,20 @@ embedding-migration/
 │   ├── data.py             BEIR download and loading
 │   ├── embed.py            encoding, chunked cache, vector checks
 │   ├── search.py           exact and HNSW search (FAISS), ANN recall
+│   ├── adapters.py         Procrustes, low-rank affine, residual MLP
+│   ├── agnews.py           AG News loader
+│   ├── e0.py               E0 comparison (ground truth, ARR, latency)
 │   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
 │   ├── 01_download_data.py
 │   ├── 02_embed.py
 │   ├── 03_check_baselines.py
+│   ├── 04_reproduce_drift_adapter.py
 │   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
 ├── tests/
-│   └── test_pipeline.py
+│   ├── test_pipeline.py
+│   └── test_e0.py
 └── results/                CSV outputs
 ```
 

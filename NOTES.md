@@ -13,3 +13,10 @@
 - Baselines: all 9 dataset/model pairs within 0.1 nDCG@10 of the MTEB numbers.
 - HNSW (M=32, efConstruction=200): recall@10 at efSearch=16 is 0.85 to 0.97, at least 0.99 from efSearch=128.
   bge-small has the lowest recall on every dataset.
+
+## 2026-12-20 (E0 sample: 20k database, 2k queries, 1 seed)
+- R@10 ARR: stale 0.520, Procrustes 0.535, low-rank 0.379, MLP 0.514 (paper: 0.974 / 0.983 / 0.992).
+- Translation quality (cos to old query): 0.675 / 0.666 / 0.763.
+- Recall vs old model's own neighbours: stale 0.994, adapters 0.42-0.57. So scoring against old-model
+  ground truth doesn't explain the paper's numbers either.
+- Batched latency 2.8-6.5 us per query, close to the paper's 3.1-8.0 us.

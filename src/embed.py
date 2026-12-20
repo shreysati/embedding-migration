@@ -77,6 +77,12 @@ def _paths(dataset_name, model_key, kind, cache_dir):
     return folder, folder / f"{kind}.npy", folder / f"{kind}_ids.json"
 
 
+def is_cached(dataset_name, model_key, kind, cache_dir=CACHE_DIR):
+    """True if the full vectors for this dataset/model/kind are already saved."""
+    _, vec_path, ids_path = _paths(dataset_name, model_key, kind, cache_dir)
+    return vec_path.exists() and ids_path.exists()
+
+
 def _encode_in_chunks(model, texts, ids, prefix, batch_size, parts_dir, chunk_size=CHUNK_SIZE):
     """Encode in chunks and save each one as soon as it's done.
 
