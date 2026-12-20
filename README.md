@@ -1,387 +1,161 @@
-# Serving Queries During a Partial Embedding Migration
+# Embedding Migration
 
-CSC2508 term project. This folder is the starting point: it downloads the data,
-embeds it once with each model, and checks that the pipeline reproduces published
-scores before any migration experiment is built on top of it.
+Serving vector search queries while a corpus is only partly re-embedded with a new model.
 
-**Why start here:** every later number (E0 to E3) is a percentage of the full-rebuild
-score. If the full-rebuild score is wrong, everything downstream is wrong too. So the
-first milestone is boring on purpose: match published numbers.
+When a vector database switches embedding models, every document has to be re-embedded
+and the index rebuilt. Until that finishes, the collection holds a mix of old-model and
+new-model vectors. This project measures how well different serving strategies work at
+each stage of such a migration, whether mixing translated and native vectors hurts HNSW
+search, and whether the order of re-embedding matters.
 
-Commands below are for **Windows CMD**. The project uses **uv** for Python, packages and
-running scripts, and **GitHub** for version control.
+Course project for CSC2508.
 
----
+## Research questions
 
-## The plan at a glance
+- **RQ1 (serving).** At each migrated fraction *p*, which strategy gives the best retrieval
+  quality for its cost: the stale index, a query adapter (Drift-Adapter), two indexes
+  with rank fusion, or one mixed-version index with translated vectors?
+- **RQ2 (index).** In an HNSW index mixing native and translated vectors, are translated
+  documents harder for approximate search to find than exact search suggests?
+- **RQ3 (order).** Does a coverage-first re-embedding order reach near-rebuild quality at
+  a smaller *p* than random order?
 
-| Week | Goal | Done when |
+## Status
+
+| Stage | Contents | Status |
 | --- | --- | --- |
-| **1 (this folder)** | Setup, data, embeddings, baseline check | `results\baselines.csv` matches published nDCG@10 within ~1.5 points, HNSW check looks right |
-| 2 | E0: reproduce Drift-Adapter on AG News | Recall retention near the paper's 0.97 to 0.99 for MiniLM to MPNet |
-| 3 | E1: migration simulation, five serving strategies | Quality-versus-p curves for every strategy, dataset and model pair |
-| 4 | E2 (HNSW effect) and E3 (re-embedding order) | ANN recall split by native/translated docs; p* for each order |
-| 5+ | Analysis, figures, report | 10-page ACM paper |
+| Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | In progress |
+| E0 | Reproduce Drift-Adapter on AG News | Planned |
+| E1 | Serving strategies across *p* | Planned |
+| E2 | HNSW effect on translated vectors | Planned |
+| E3 | Re-embedding order | Planned |
 
----
+## Requirements
 
-## Part 0: before writing any code (15 minutes)
+- Python 3.12 (installed automatically by uv)
+- [uv](https://docs.astral.sh/uv/)
+- Optional: an NVIDIA GPU. On Windows and Linux, PyTorch is installed from the CUDA 12.6
+  wheel index (set in `pyproject.toml`). Everything also runs on the CPU.
 
-1. **Check the course's AI-use policy** and how it wants AI help disclosed. Note it down
-   now, because it decides how you write the report later.
-2. **Write down the final report deadline** and work back from it.
-3. **Start a lab notebook.** A plain `NOTES.md` in this folder is enough: date, what you
-   ran, what came out, anything odd. You'll lean on it for the methodology section.
+## Setup
 
----
-
-## Part 1: install the tools (once per computer)
-
-Open **CMD** and run:
-
-```bat
-winget install --id astral-sh.uv -e
-winget install --id Git.Git -e
-winget install --id GitHub.cli -e
-```
-
-**Close CMD and open a new one** so it picks up the new programs, then check:
-
-```bat
-uv --version
-git --version
-gh --version
-```
-
-Each should print a version number.
-
-### Check the NVIDIA driver
-
-The project installs PyTorch built for CUDA 13.0, which needs a recent NVIDIA driver
-(the 580 series or newer):
-
-```bat
-nvidia-smi
-```
-
-Look at **Driver Version** in the top row. If it's below 580, update it through the
-NVIDIA App (or GeForce Experience), or from nvidia.com/drivers. If you can't update,
-see "GPU not found" under Troubleshooting for a version that works with older drivers.
-
----
-
-## Part 2: set up Git and GitHub (once per computer)
-
-Tell Git who you are (use the email on your GitHub account):
-
-```bat
-git config --global user.name "Your Name"
-git config --global user.email "you@example.com"
-git config --global init.defaultBranch main
-git config --global core.autocrlf true
-```
-
-`core.autocrlf true` stops Windows line endings from showing up as changes on every line.
-
-Log in to GitHub from the terminal:
-
-```bat
-gh auth login
-```
-
-Answer the prompts: **GitHub.com**, **HTTPS**, **Yes** (authenticate Git with your GitHub
-credentials), **Login with a web browser**. It shows a one-time code, opens the browser,
-and you paste the code there. Check it worked:
-
-```bat
-gh auth status
-```
-
----
-
-## Part 3: set up the project
-
-### 3.1 Put the folder somewhere sensible
-
-Unzip `embedding-migration.zip` to a folder that **OneDrive doesn't sync**. Downloaded
-models and embeddings run to a few GB, and OneDrive syncing them slows everything down.
-For example:
-
-```bat
-mkdir %USERPROFILE%\projects
-```
-
-Unzip into `%USERPROFILE%\projects`, so the project is at
-`%USERPROFILE%\projects\embedding-migration`. Then:
-
-```bat
-cd /d %USERPROFILE%\projects\embedding-migration
-```
-
-### 3.2 Create the environment
-
-```bat
+```bash
+git clone https://github.com/<user>/embedding-migration.git
+cd embedding-migration
 uv sync
-```
-
-This one command:
-- downloads Python 3.12 if you don't have it (the version is set in `.python-version`)
-- creates a `.venv` folder in the project
-- installs every package from `pyproject.toml`, with PyTorch from the CUDA 13.0 index
-- writes `uv.lock`, which pins the exact version of all ~140 packages
-
-The first run downloads PyTorch with its CUDA libraries (a few GB), so give it some
-time. Later runs take seconds.
-
-### 3.3 Check the GPU and run the tests
-
-```bat
-uv run python scripts\00_check_gpu.py
-```
-
-Expect something like:
-
-```
-PyTorch 2.14.1+cu130
-CUDA available: yes (13.0)
-GPU: NVIDIA GeForce RTX 3060 Laptop GPU
-```
-
-Then the tests, which use a tiny made-up dataset and a fake model, so they download
-nothing:
-
-```bat
 uv run pytest
 ```
 
-You should see `8 passed`. If not, fix that before going on (see Troubleshooting).
+`uv sync` creates `.venv` and installs the exact versions in `uv.lock`. The tests use a
+small synthetic dataset and a fake encoder, so they download nothing.
 
-### 3.4 Open it in VS Code
+To check whether PyTorch can see a GPU:
 
-```bat
-code .
+```bash
+uv run python scripts/00_check_gpu.py
 ```
 
-Then `Ctrl+Shift+P` → **Python: Select Interpreter** → pick the one in `.venv`
-(`.venv\Scripts\python.exe`). Install the **Ruff** extension if you haven't. It reads the
-rules from `pyproject.toml`. To lint from the terminal: `uv run ruff check .`
+## Usage
 
-### How uv works day to day
+The scripts run in order. Each one can be re-run safely: finished work is skipped.
 
-| You want to | Run |
-| --- | --- |
-| Run a script | `uv run python scripts\02_embed.py` |
-| Add a package | `uv add scipy` (updates `pyproject.toml` and `uv.lock`) |
-| Add a dev-only tool | `uv add --dev ipykernel` |
-| Remove a package | `uv remove scipy` |
-| Get back to exactly the locked versions | `uv sync` |
-
-**Don't use `pip install` in this project.** Packages installed that way aren't recorded
-in `uv.lock`, so they silently go missing on another machine. You also never need to
-activate the `.venv`: `uv run` uses it automatically.
-
----
-
-## Part 4: put it on GitHub
-
-From the project folder:
-
-```bat
-git init
-git add .
-git status
+```bash
+uv run python scripts/01_download_data.py      # BEIR datasets into data/
+uv run python scripts/02_embed.py              # embeddings into cache/
+uv run python scripts/03_check_baselines.py    # results/baselines.csv, results/hnsw_check.csv
 ```
 
-Check the list `git status` prints. You should see `pyproject.toml`, `uv.lock`,
-`.python-version`, `src\`, `scripts\`, `tests\` and `README.md`. You should **not** see
-`.venv`, `data` or `cache`. `.gitignore` keeps those out, because they're large and can
-be rebuilt.
+### `02_embed.py` options
 
-```bat
-git commit -m "Project skeleton: data loading, embeddings, baseline check"
-gh repo create embedding-migration --private --source=. --remote=origin --push
-```
-
-That creates a private repo on your GitHub account and pushes to it. To see it in the
-browser:
-
-```bat
-gh repo view --web
-```
-
-**From now on, after each step that works:**
-
-```bat
-git add -A
-git commit -m "Short note on what changed"
-git push
-```
-
-Commit `uv.lock` whenever it changes. It's what makes the environment reproducible,
-and the report can say so.
-
----
-
-## Part 5: download the data
-
-```bat
-uv run python scripts\01_download_data.py
-```
-
-Downloads SciFact, NFCorpus and FiQA from the BEIR server into `data\`, then checks the
-sizes. Expected:
-
-```
-scifact   docs=  5183  test queries= 300  ... OK
-nfcorpus  docs=  3633  test queries= 323  ... OK
-fiqa      docs= 57638  test queries= 648  ... OK
-```
-
-If any line says MISMATCH, delete that dataset's folder in `data\` and run it again.
-
----
-
-## Part 6: embed everything
-
-Start with the smallest case, so the whole loop is tested in a minute or two:
-
-```bat
-uv run python scripts\02_embed.py --datasets scifact --models minilm
-uv run python scripts\03_check_baselines.py
-```
-
-If MiniLM on SciFact comes out near **64.5** nDCG@10, the pipeline works. Then embed the
-rest. The RTX 3060's 6 GB handles a batch size of 128:
-
-```bat
-uv run python scripts\02_embed.py --batch-size 128
-```
-
-Notes:
-- The script prints `Device: cuda` at the start. If it says `cpu`, stop and fix the GPU
-  first (see Troubleshooting). It still works on the CPU, just much slower.
-- Saved embeddings are skipped on re-runs, so you can stop and resume.
-- Each model downloads from Hugging Face the first time: roughly 90 to 130 MB for MiniLM
-  and bge-small, about 420 MB for MPNet.
-- **bge-small needs an instruction in front of each query** ("Represent this sentence
-  for searching relevant passages: "), not in front of documents. `src\config.py`
-  handles this. Forgetting it is the most common reason bge scores come out low.
-- Disk: the largest file (FiQA × MPNet) is about 180 MB. All the embeddings together
-  are well under 1 GB.
-- Commit when it's done (the `cache\` folder stays local; only code goes to GitHub).
-
----
-
-## Part 7: check the baselines
-
-```bat
-uv run python scripts\03_check_baselines.py
-```
-
-For every embedded dataset and model this does exact search, scores nDCG@10 and
-Recall@100, compares with the published number, then builds an HNSW index and measures
-how close it gets to exact search.
-
-**Published nDCG@10 to match** (full rebuild, ×100):
-
-| Model | SciFact | NFCorpus | FiQA |
-| --- | --- | --- | --- |
-| MiniLM (old model A) | 64.5 | 31.7 | *look up* |
-| MPNet (B1) | 65.6 | *look up* | 50.0 |
-| bge-small (B2) | 71.3 | 34.3 | 40.3 |
-
-Sources: bge from its model card's MTEB results; MPNet SciFact/FiQA from MTEB numbers
-quoted in the fin-mpnet-base model card; MiniLM SciFact/NFCorpus from arXiv 2609.15576.
-Fill in the three blanks from the [MTEB leaderboard](https://huggingface.co/spaces/mteb/leaderboard)
-(task: Retrieval, metric: nDCG@10) and update `PUBLISHED_NDCG10` in `src\config.py`.
-
-**Within about 1.5 points is a match.** Small gaps come from different maximum input
-lengths or library versions. One published source puts MPNet on SciFact at 64.1 rather
-than 65.6, which shows how much setups vary.
-
-**HNSW check (`results\hnsw_check.csv`):** ANN recall@10 should rise towards 1.0 as
-`ef_search` grows. On SciFact and NFCorpus it will be close to 1.0 even at low values,
-because the collections are small. FiQA is where you should see a real gap at
-`ef_search` 16 or 32. That gap is what experiment E2 needs, so note how big it is.
-
----
-
-## Week 1 is done when
-
-- [ ] `uv run pytest` passes and `00_check_gpu.py` shows the RTX 3060
-- [ ] The repo is on GitHub with `uv.lock` committed
-- [ ] All three datasets downloaded with the expected sizes
-- [ ] 9 embedding sets saved (3 datasets × 3 models)
-- [ ] `baselines.csv`: every row within ~1.5 points of its published number, or the gap
-      explained in `NOTES.md`
-- [ ] `hnsw_check.csv`: you know which `ef_search` values make FiQA's HNSW recall drop
-      below about 0.95
-- [ ] Results committed and pushed
-
-These baseline numbers go straight into the report's methodology section ("our pipeline
-reproduces published scores to within X points").
-
----
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `uv`, `git` or `gh` "is not recognized" | CMD opened before the install | Close CMD and open a new one |
-| `00_check_gpu.py` says no GPU, version ends in `+cpu` | PyTorch came from PyPI, not the CUDA index | Check `[tool.uv.sources]` in `pyproject.toml` is intact, then `uv sync --reinstall-package torch` |
-| No GPU, version ends in `+cu130` | Driver too old for CUDA 13 | Update the NVIDIA driver to 580 or newer. If you can't, change both `cu130` entries in `pyproject.toml` to `cu126` and run `uv sync` (PyTorch 2.14 is the last release with CUDA 12.6 builds) |
-| `uv sync` can't find a torch version | The CUDA index has no build for that combination | Make sure `.python-version` says 3.12 |
-| bge scores well below 71.3 / 34.3 / 40.3 | Query instruction missing | Check `query_prefix` in `src\config.py`; delete `cache\<dataset>\bge` and re-embed |
-| Every model is several points low | Title not joined to text, or vectors not normalized | `load_beir` joins title and text; `encode` uses `normalize_embeddings=True`. Don't change these |
-| `RuntimeError: Cached ids ... don't match` | Dataset re-downloaded or changed after embedding | Delete that model's folder under `cache\<dataset>\` and re-run Part 6 |
-| `CUDA out of memory` | Batch too big for 6 GB | `--batch-size 32` |
-| Hugging Face warns about symlinks | Windows without Developer Mode | Harmless. To silence it: `setx HF_HUB_DISABLE_SYMLINKS_WARNING 1`, then open a new CMD |
-| `git push` asks for a password | Git isn't using the GitHub login | Run `gh auth setup-git`, then push again |
+| `--datasets` | all | Any of `scifact nfcorpus fiqa` |
+| `--models` | all | Any of `minilm mpnet bge` |
+| `--batch-size` | 64 | Texts per batch |
+| `--attn` | `sdpa` | `eager` uses plain attention instead of PyTorch's fused kernels |
+| `--device` | `auto` | `cuda`, `cpu`, or `auto` (GPU if available) |
 
----
+Embedding is saved in chunks of 5,000 texts, so an interrupted run resumes from the last
+finished chunk. Every chunk and every saved file is checked for NaN values and unit
+length before use.
 
-## What's next: Week 2 (E0, reproducing Drift-Adapter)
+## Data and models
 
-Drift-Adapter's setup, from the paper:
-- Database items sampled from AG News's training set; queries are 10,000 test-set
-  documents, kept separate from the database.
-- Ground truth = exact kNN with the **new** model (MPNet) for both queries and items.
-- Adapters trained on 20,000 paired embeddings sampled from the database, with an 80/20
-  train/validation split for the low-rank affine and MLP adapters.
-- Metric: recall@10 of adapted search, divided by the new model's own recall@10 (they
-  call it ARR). Reported on AG News: 0.983 (low-rank affine), 0.992 (MLP).
+| Dataset (BEIR) | Documents | Test queries |
+| --- | --- | --- |
+| SciFact | 5,183 | 300 |
+| NFCorpus | 3,633 | 323 |
+| FiQA-2018 | 57,638 | 648 |
 
-One mismatch to note: the paper says it uses a 1-million-item database "randomly
-sampled" from the training set, but AG News's training set has only 120,000 articles.
-Use all 120,000 and say so in the report. This is why the proposal says "reduced scale".
+| Key | Model | Dimensions | Role |
+| --- | --- | --- | --- |
+| `minilm` | sentence-transformers/all-MiniLM-L6-v2 | 384 | old model *A* |
+| `mpnet` | sentence-transformers/all-mpnet-base-v2 | 768 | upgrade *B₁* (Drift-Adapter's pair) |
+| `bge` | BAAI/bge-small-en-v1.5 | 384 | upgrade *B₂* |
 
-AG News isn't a BEIR dataset. It loads with the Hugging Face `datasets` library, which
-is already in `pyproject.toml`. Week 2's code will add a loader for it plus the adapters
-in `src\adapters.py`.
+Documents are embedded as `title + " " + text`, following BEIR. Vectors are L2-normalized
+and compared by inner product. bge-small gets its retrieval instruction
+(`Represent this sentence for searching relevant passages: `) in front of queries only.
 
----
+## Baseline check
 
-## Folder layout
+`03_check_baselines.py` runs exact search over each full collection and compares nDCG@10
+with published results. A gap of up to about 1.5 points is treated as a match.
+
+| nDCG@10 (×100) | SciFact | NFCorpus | FiQA |
+| --- | --- | --- | --- |
+| MiniLM | 64.5 | 31.7 | — |
+| MPNet | 65.6 | — | 50.0 |
+| bge-small | 71.3 | 34.3 | 40.3 |
+
+Sources: bge-small model card (MTEB); MPNet values as quoted from MTEB in the
+fin-mpnet-base model card; MiniLM from arXiv 2609.15576. Missing values are still to be
+filled in from the MTEB leaderboard (`PUBLISHED_NDCG10` in `src/config.py`).
+
+The same script builds an HNSW index (M = 32, efConstruction = 200) over each collection
+and reports ANN recall@10 against exact search for efSearch from 16 to 256.
+
+## Project structure
 
 ```
 embedding-migration/
-├── README.md               this guide
-├── pyproject.toml          packages and tool settings (uv, pytest, ruff)
-├── uv.lock                 exact package versions (created by uv sync; commit it)
-├── .python-version         3.12
+├── pyproject.toml          dependencies and tool settings
+├── uv.lock                 locked versions
 ├── src/
-│   ├── config.py           datasets, models, folders, published scores
-│   ├── data.py             download + load BEIR
-│   ├── embed.py            encode text, save/load embeddings
-│   ├── search.py           exact + HNSW search, ANN recall
-│   └── metrics.py          nDCG@10, Recall@100 via pytrec_eval
+│   ├── config.py           datasets, models, paths, published scores
+│   ├── data.py             BEIR download and loading
+│   ├── embed.py            encoding, chunked cache, vector checks
+│   ├── search.py           exact and HNSW search (FAISS), ANN recall
+│   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
 │   ├── 01_download_data.py
 │   ├── 02_embed.py
-│   └── 03_check_baselines.py
-├── tests/test_pipeline.py  runs on fake data, no downloads
-├── data/      (created)    raw datasets, not committed
-├── cache/     (created)    embeddings, not committed
-└── results/                csv files for the report (committed)
+│   ├── 03_check_baselines.py
+│   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
+├── tests/
+│   └── test_pipeline.py
+└── results/                CSV outputs
 ```
+
+`data/`, `cache/` and `.venv/` are not tracked.
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `CUDA error: an illegal memory access` or `unspecified launch failure` | Run `scripts/gpu_stress_test.py` to see which part fails. Try `--attn eager`. If crashes continue, use `--device cpu`; the run resumes from saved chunks |
+| `CUDA out of memory` | Lower `--batch-size` |
+| `00_check_gpu.py` shows a `+cpu` PyTorch build | `uv sync --reinstall-package torch` |
+| bge-small scores far below the published values | The query instruction is missing; check `query_prefix` in `src/config.py` and re-embed |
+| `Cached ids ... don't match` | The dataset changed after embedding; delete that folder under `cache/` and re-run |
+
+## References
+
+- Thakur et al. BEIR: A heterogeneous benchmark for zero-shot evaluation of information
+  retrieval models. NeurIPS Datasets and Benchmarks, 2021.
+- Vejendla. Drift-Adapter: A practical approach to near zero-downtime embedding model
+  upgrades in vector databases. EMNLP, 2025.
+- Malkov and Yashunin. Efficient and robust approximate nearest neighbor search using
+  hierarchical navigable small world graphs. IEEE TPAMI, 2020.
+- Douze et al. The Faiss library. arXiv:2401.08281, 2024.
