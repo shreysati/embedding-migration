@@ -1,10 +1,11 @@
-"""Step 2: embed documents and test queries with each model, and save them.
+"""Embeds the docs and test queries of each dataset with each model and caches them.
 
-Run everything:            python scripts/02_embed.py
-Start small to test:       python scripts/02_embed.py --datasets scifact --models minilm
-Bigger batches on a GPU:   python scripts/02_embed.py --batch-size 256
+    uv run python scripts/02_embed.py                                   # everything
+    uv run python scripts/02_embed.py --datasets scifact --models minilm   # quick test
+    uv run python scripts/02_embed.py --attn eager      # if the GPU crashes
+    uv run python scripts/02_embed.py --device cpu      # skip the GPU entirely
 
-Already-saved embeddings are skipped, so it's safe to stop and re-run.
+Anything already cached is skipped, and a half-done run picks up where it stopped.
 """
 
 import argparse
@@ -21,11 +22,15 @@ def main():
     p.add_argument("--datasets", nargs="+", default=DATASETS)
     p.add_argument("--models", nargs="+", default=list(MODELS))
     p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--attn", choices=["sdpa", "eager"], default=None,
+                   help="eager = don't use PyTorch's fused attention kernels")
+    p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     args = p.parse_args()
 
-    print(f"Device: {pick_device()}")
+    device = pick_device() if args.device == "auto" else args.device
+    print(f"Device: {device}   Attention: {args.attn or 'sdpa (default)'}")
     for model_key in args.models:
-        model = load_model(model_key)  # load once per model, reuse for every dataset
+        model = load_model(model_key, device=device, attn=args.attn)  # once per model, not per dataset
         for name in args.datasets:
             ds = load_beir(name)
             for kind in ("docs", "queries"):

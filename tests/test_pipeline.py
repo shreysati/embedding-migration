@@ -1,6 +1,6 @@
-"""Checks the pipeline on a tiny made-up dataset, with a fake model, so nothing is downloaded.
+"""Tests on a tiny fake dataset with a fake model, so nothing gets downloaded.
 
-Run from the project folder:  python -m pytest -q
+    uv run pytest
 """
 
 import json
@@ -22,10 +22,10 @@ from src.search import ann_recall, build_hnsw, exact_search, hnsw_search, to_run
 
 
 class FakeModel:
-    """Stands in for a SentenceTransformer: a 384-d bag-of-words vector, one slot per word."""
+    """Pretend SentenceTransformer. Each word gets its own slot in a 384-d bag-of-words vector."""
 
     max_seq_length = 256
-    vocab = {}  # shared, so every FakeModel puts the same word in the same slot
+    vocab = {}  # shared between instances so a word always lands in the same slot
 
     def __init__(self, dim=384):
         self.dim = dim
@@ -43,7 +43,7 @@ class FakeModel:
 
 
 def make_fake_beir(folder, name="scifact", n_docs=60):
-    """Write a BEIR-format dataset where query i shares two rare words with doc i."""
+    """Writes a small BEIR-style dataset. Query i shares two unique words with doc i."""
     d = Path(folder) / name
     (d / "qrels").mkdir(parents=True)
     with open(d / "corpus.jsonl", "w") as f:
@@ -55,7 +55,7 @@ def make_fake_beir(folder, name="scifact", n_docs=60):
         f.write(json.dumps({"_id": "q_unlabelled", "text": "no labels for this one"}) + "\n")
     with open(d / "qrels" / "test.tsv", "w") as f:
         f.write("query-id\tcorpus-id\tscore\n")
-        for i in range(0, n_docs, 2):          # only even queries are in the test split
+        for i in range(0, n_docs, 2):          # only the even queries go in the test split
             f.write(f"q{i}\td{i}\t1\n")
     return Path(folder)
 
@@ -79,7 +79,7 @@ def test_embeddings_are_cached_and_unit_length(fake):
     model = FakeModel()
     v1, ids1 = get_embeddings(ds, "minilm", "docs", model=model, cache_dir=cache)
     v2, ids2 = get_embeddings(ds, "minilm", "docs", model=model, cache_dir=cache)
-    assert model.calls == 1                      # second call came from disk
+    assert model.calls == 1                      # second time it read from disk
     assert np.allclose(v1, v2) and ids1 == ids2
     assert v1.shape == (60, 384) and v1.dtype == np.float32
     assert np.allclose(np.linalg.norm(v1, axis=1), 1, atol=1e-5)
@@ -90,7 +90,7 @@ def test_embeddings_are_cached_and_unit_length(fake):
 def test_stale_cache_is_caught(fake):
     ds, cache = fake
     get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache)
-    ds.doc_ids = ds.doc_ids[::-1]                # pretend the dataset changed
+    ds.doc_ids = ds.doc_ids[::-1]                # as if the dataset changed after caching
     with pytest.raises(RuntimeError, match="don't match"):
         get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache)
 
@@ -127,7 +127,7 @@ def test_padding_when_k_exceeds_corpus(fake):
     ds, cache = fake
     docs, doc_ids = get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache)
     queries, query_ids = get_embeddings(ds, "minilm", "queries", model=FakeModel(), cache_dir=cache)
-    scores, idx = exact_search(docs, queries, k=100)     # only 60 docs
+    scores, idx = exact_search(docs, queries, k=100)     # asking for more than the 60 docs we have
     run = to_run(scores, idx, doc_ids, query_ids)
     assert all(len(v) == 60 for v in run.values())
 
@@ -145,7 +145,7 @@ def test_hnsw_matches_exact_on_small_data():
 
 
 def test_check_baselines_script_runs(tmp_path):
-    """Runs step 3 end to end on the fake data via PROJECT_ROOT."""
+    """Runs 03_check_baselines.py on the fake data (pointed there with PROJECT_ROOT)."""
     make_fake_beir(tmp_path / "data")
     ds = load_beir("scifact", data_dir=tmp_path / "data")
     get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=tmp_path / "cache")
@@ -157,3 +157,56 @@ def test_check_baselines_script_runs(tmp_path):
     assert "skip nfcorpus: not downloaded yet" in out.stdout
     assert (tmp_path / "results" / "baselines.csv").exists()
     assert (tmp_path / "results" / "hnsw_check.csv").exists()
+
+
+def test_encoding_resumes_after_a_crash(fake, monkeypatch):
+    """Crash partway, rerun, and make sure only the missing chunk gets encoded."""
+    import src.embed as embed
+
+    ds, cache = fake
+    monkeypatch.setattr(embed, "CHUNK_SIZE", 25)          # 60 docs = chunks of 25, 25 and 10
+    monkeypatch.setattr(embed._encode_in_chunks, "__defaults__", (25,))
+
+    class Crashes(FakeModel):
+        def encode(self, texts, **kw):
+            if self.calls == 2:
+                raise RuntimeError("pretend CUDA crash")
+            return super().encode(texts, **kw)
+
+    with pytest.raises(RuntimeError, match="pretend"):
+        get_embeddings(ds, "minilm", "docs", model=Crashes(), cache_dir=cache)
+    parts = cache / "scifact" / "minilm" / "docs_parts"
+    assert sorted(p.name for p in parts.glob("0*.npy")) == ["00000.npy", "00001.npy"]
+
+    second = FakeModel()
+    vecs, ids = get_embeddings(ds, "minilm", "docs", model=second, cache_dir=cache)
+    assert second.calls == 1                               # just the last chunk
+    assert vecs.shape == (60, 384)
+    assert not parts.exists()                              # chunks deleted once the full file is saved
+
+    whole, _ = get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache / "fresh")
+    assert np.allclose(vecs, whole)                        # same as doing it in one go
+
+
+def test_bad_vectors_are_rejected_and_not_saved(fake):
+    """If the encoder returns NaNs (e.g. a bad GPU), nothing should get saved."""
+    ds, cache = fake
+
+    class Broken(FakeModel):
+        def encode(self, texts, **kw):
+            out = super().encode(texts, **kw)
+            out[0, 0] = np.nan
+            return out
+
+    with pytest.raises(RuntimeError, match="NaN"):
+        get_embeddings(ds, "minilm", "docs", model=Broken(), cache_dir=cache)
+    assert not (cache / "scifact" / "minilm" / "docs.npy").exists()
+
+    # and a file that got corrupted on disk should be caught when it's loaded
+    get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache)
+    path = cache / "scifact" / "minilm" / "docs.npy"
+    vecs = np.load(path)
+    vecs[3] *= 2
+    np.save(path, vecs)
+    with pytest.raises(RuntimeError, match="unit length"):
+        get_embeddings(ds, "minilm", "docs", model=FakeModel(), cache_dir=cache)

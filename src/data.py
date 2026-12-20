@@ -1,9 +1,7 @@
-"""Download and load BEIR datasets.
+"""Downloading and reading BEIR datasets.
 
-A BEIR dataset is a folder with three parts:
-  corpus.jsonl   one document per line: {"_id", "title", "text"}
-  queries.jsonl  one query per line: {"_id", "text"}
-  qrels/test.tsv which documents are relevant to which query (query-id, corpus-id, score)
+Each dataset unzips into a folder with corpus.jsonl (the documents), queries.jsonl,
+and qrels/test.tsv (which docs are relevant to which query).
 """
 
 import csv
@@ -21,15 +19,15 @@ from .config import BEIR_URL, DATA_DIR
 @dataclass
 class Dataset:
     name: str
-    doc_ids: list        # document ids, in a fixed order
-    doc_texts: list      # "title text" for each document, same order
-    query_ids: list      # test queries that have at least one relevance label
+    doc_ids: list
+    doc_texts: list      # same order as doc_ids
+    query_ids: list      # only test queries that have labels
     query_texts: list
     qrels: dict          # {query_id: {doc_id: relevance}}
 
 
 def download_beir(name, data_dir=DATA_DIR):
-    """Download and unzip one BEIR dataset. Does nothing if it is already there."""
+    """Download and unzip a BEIR dataset. Skips it if it's already there."""
     data_dir = Path(data_dir)
     target = data_dir / name
     if (target / "corpus.jsonl").exists():
@@ -53,7 +51,7 @@ def download_beir(name, data_dir=DATA_DIR):
 
 
 def load_beir(name, split="test", data_dir=DATA_DIR):
-    """Read a downloaded BEIR dataset into memory."""
+    """Load one downloaded dataset into memory."""
     folder = Path(data_dir) / name
 
     doc_ids, doc_texts = [], []
@@ -61,13 +59,13 @@ def load_beir(name, split="test", data_dir=DATA_DIR):
         for line in f:
             d = json.loads(line)
             doc_ids.append(str(d["_id"]))
-            # BEIR's own convention: title and body joined with a space.
+            # title + body, same as BEIR does it
             doc_texts.append(f"{d.get('title', '')} {d.get('text', '')}".strip())
 
     qrels = {}
     with open(folder / "qrels" / f"{split}.tsv", encoding="utf-8") as f:
         reader = csv.reader(f, delimiter="\t")
-        next(reader)  # header row
+        next(reader)  # skip header
         for qid, did, score in reader:
             qrels.setdefault(str(qid), {})[str(did)] = int(score)
 
@@ -77,7 +75,7 @@ def load_beir(name, split="test", data_dir=DATA_DIR):
             q = json.loads(line)
             all_queries[str(q["_id"])] = q["text"]
 
-    # Keep only queries that are in this split's labels, in a stable order.
+    # queries.jsonl has every split's queries, we only want the labelled test ones
     query_ids = sorted(qid for qid in qrels if qid in all_queries)
     query_texts = [all_queries[qid] for qid in query_ids]
 

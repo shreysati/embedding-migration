@@ -1,12 +1,10 @@
-"""Step 3: check the pipeline by reproducing published full-rebuild scores.
+"""Sanity check: do we get the published scores when every doc is in the index?
 
-For each dataset and model with saved embeddings:
-  1. exact search over all documents, scored with nDCG@10 and Recall@100
-  2. compare nDCG@10 with the published number (should be within ~1.5 points)
-  3. build an HNSW index and see how close it gets to exact search
+For each cached dataset/model it runs exact search, compares nDCG@10 with the
+published number, then builds HNSW and measures how close it gets to exact.
+Results go to results/baselines.csv and results/hnsw_check.csv.
 
-Run:  python scripts/03_check_baselines.py
-Writes results/baselines.csv and results/hnsw_check.csv.
+    uv run python scripts/03_check_baselines.py
 """
 
 import pandas as pd
@@ -18,7 +16,7 @@ from src.embed import get_embeddings
 from src.metrics import evaluate
 from src.search import ann_recall, build_hnsw, exact_search, hnsw_search, to_run
 
-TOLERANCE = 1.5  # nDCG@10 points
+TOLERANCE = 1.5  # how far off (in nDCG@10 points) still counts as a match
 EF_VALUES = [16, 32, 64, 128, 256]
 
 
@@ -55,7 +53,7 @@ def main():
             })
             print(f"{model_key:7s} {name:9s} nDCG@10={ours:5.1f}  published={published}  {verdict}")
 
-            # HNSW against exact search on the same vectors.
+            # now HNSW on the same vectors, compared against the exact results above
             index = build_hnsw(docs)
             for ef in EF_VALUES:
                 _, h_idx, ms = hnsw_search(index, queries, k=10, ef_search=ef)

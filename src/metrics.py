@@ -1,11 +1,14 @@
-"""Retrieval quality with pytrec_eval, the same library BEIR uses."""
+"""nDCG and recall, computed with pytrec_eval (what BEIR uses)."""
 
 import numpy as np
 import pytrec_eval
 
 
 def evaluate(run, qrels, ndcg_k=10, recall_k=100):
-    """Mean nDCG@k and Recall@k (both 0-1), plus per-query values for confidence intervals later."""
+    """Mean nDCG@k and Recall@k on a 0-1 scale.
+
+    Per-query scores are returned too, for confidence intervals later.
+    """
     measures = {f"ndcg_cut.{ndcg_k}", f"recall.{recall_k}"}
     evaluator = pytrec_eval.RelevanceEvaluator(qrels, measures)
     per_query = evaluator.evaluate(run)

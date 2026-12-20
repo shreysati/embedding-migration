@@ -1,6 +1,6 @@
-"""Step 1: download the three BEIR datasets and check their sizes.
+"""Downloads SciFact, NFCorpus and FiQA, then checks they have the right number of docs and queries.
 
-Run:  python scripts/01_download_data.py
+    uv run python scripts/01_download_data.py
 """
 
 import _path  # noqa: F401

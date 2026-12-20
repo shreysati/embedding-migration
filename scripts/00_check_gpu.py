@@ -1,6 +1,6 @@
-"""Step 0: check that PyTorch can see the GPU.
+"""Checks whether PyTorch can see a GPU.
 
-Run:  uv run python scripts/00_check_gpu.py
+    uv run python scripts/00_check_gpu.py
 """
 
 import torch

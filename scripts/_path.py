@@ -1,4 +1,4 @@
-# Lets the scripts import src/ when run as "python scripts/xx.py" from the project folder.
+# so the scripts can import from src/ when run from the project folder
 import sys
 from pathlib import Path
 
