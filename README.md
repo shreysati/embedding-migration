@@ -27,7 +27,7 @@ Course project for CSC2508.
 | Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | Done: all 9 within 0.1 nDCG@10 of MTEB |
 | E0 | Reproduce Drift-Adapter on AG News | Done: latency reproduced, accuracy not (see below) |
 | E1 | Serving strategies across *p* | Done with Procrustes (3 seeds); trained adapters and significance tests to run |
-| E2 | HNSW effect on translated vectors | Planned |
+| E2 | E1 strategies on HNSW indexes | Code ready |
 | E3 | Re-embedding order | Planned |
 
 ## Requirements
@@ -67,6 +67,7 @@ uv run python scripts/04_reproduce_drift_adapter.py   # E0, results/e0_runs.csv,
 uv run python scripts/05_run_e1.py             # E1, results/e1_runs.csv, e1_summary.csv, e1_pstar.csv
 uv run python scripts/06_plot_e1.py            # figures/e1_quality_vs_p_*.png, e1_bias_vs_p_*.png
 uv run python scripts/07_significance.py       # results/e1_significance.csv
+uv run python scripts/08_run_e2.py             # E2, results/e2_runs.csv
 ```
 
 ### `02_embed.py` options
@@ -252,6 +253,37 @@ while looking at SciFact and FiQA only. Before running NFCorpus, the expected ou
 written in NOTES.md and committed: `dual_tail` never more than 0.005 below stale, its
 top-10 share within 0.05 of *p*, and plain mixed with bge-small near 1.0. All three held.
 
+## E2: the same strategies on HNSW
+
+E1 uses exact search so that only the strategy matters. `08_run_e2.py` repeats the main
+strategies on HNSW indexes (M = 32, efConstruction = 200), set up the way a real system
+would be mid-migration:
+
+| Index | What's in it | Over the migration |
+| --- | --- | --- |
+| Old | *A* vectors of every document | Built once, never changed. Searched with a filter (FAISS `IDSelectorBitmap`) when only *U* or only *M* is wanted |
+| New | *B* vectors of migrated documents | Grows: each stage adds only the newly migrated documents |
+| Mixed | Real *B* for *M*, calibrated mapped vectors for *U* | Rebuilt at every stage, because the mapping is refitted as *M* grows |
+| Full rebuild | *B* vectors of every document | The target |
+
+It runs at *p* = 0.05, 0.2, 0.4, 0.6, 0.8 and efSearch = 100, 200, 400 (each list returns
+k = 100), with one migration order by default. Each strategy is compared with its own
+exact-search version, which separates index error from strategy error. Recorded per
+stage: nDCG@10, the share of the top 10 that matches exact search, the share of possible
+results HNSW failed to return, query time, and index build or add time.
+
+The thing to watch is filtered search. When a filter lets few documents through (*M* early
+in the migration, *U* late), the HNSW walk can end before finding k of them. This is the
+problem filtered-search methods such as ACORN were designed for. `dual_tail` relies on
+both filtered lists: the *U* list for results, the *M* list for its calibration line.
+
+The first SciFact run showed it: at *p* = 0.05 and efSearch = 100, filtered search over
+the 260 migrated documents lost 12% of results, and `dual_tail` fell 0.012 below stale.
+`dual_tail_hybrid` makes the standard fix that vector databases use: when a filter keeps
+under 10% of documents, it skips the graph and scans those documents exactly, which is
+cheap precisely because there are few of them. The 10% cutoff was fixed before running E2
+on NFCorpus and FiQA.
+
 ## Data and models
 
 | Dataset (BEIR) | Documents | Test queries |
@@ -303,6 +335,7 @@ embedding-migration/
 │   ├── e0.py               E0 comparison (ground truth, ARR, latency)
 │   ├── migration.py        E1 migration stages, serving strategies, RRF, agreement
 │   ├── stats.py            paired randomization test, bootstrap interval, Holm correction
+│   ├── hnsw_migration.py   E2: filtered and growing HNSW indexes, strategies on HNSW
 │   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
@@ -313,11 +346,13 @@ embedding-migration/
 │   ├── 05_run_e1.py
 │   ├── 06_plot_e1.py
 │   ├── 07_significance.py
+│   ├── 08_run_e2.py
 │   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
 ├── tests/
 │   ├── test_pipeline.py
 │   ├── test_e0.py
 │   ├── test_e1.py
+│   ├── test_e2.py
 │   └── test_stats.py
 ├── results/                CSV outputs
 └── figures/                plots

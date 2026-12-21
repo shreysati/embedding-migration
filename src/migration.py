@@ -230,22 +230,31 @@ def run_stage(a_docs, a_q, b_docs, b_q, doc_ids, query_ids, m, adapters=("procru
                                        "query_encodings": 1})
 
         # mixed index: real B for M, A of U mapped into B space
-        mixed, centered, calibrated = b_docs.copy(), b_docs.copy(), b_docs.copy()
-        if len(u):
-            to_b = _fit(kind, a_docs[m], b_docs[m], seed, device)
-            mapped_u = to_b.transform(a_docs[u])
-            mapped_m = to_b.transform(a_docs[m])
-            mixed[u] = mapped_u
-            mu_b, mu_t = b_docs[m].mean(axis=0), mapped_m.mean(axis=0)
-            # shift mapped vectors by (mean real B - mean mapped B), both measured on M
-            centered[u] = normalize(mapped_u + (mu_b - mu_t))
-            alpha = spread_ratio(b_docs[m], mapped_m, seed)
-            calibrated[u] = mu_b + alpha * (mapped_u - mu_t)
+        mixed, centered, calibrated = mixed_vectors(a_docs, b_docs, m, u, kind, seed, device)
         for name, vecs in (("mixed", mixed), ("mixed_centered", centered), ("mixed_calibrated", calibrated)):
             (s, i), ms = timed(lambda: search(vecs, b_q, k))
             out[name, kind] = (to_run(s, i, doc_ids, query_ids),
                                {"ms_per_query": ms, "index_mb": n * b_mb, "query_encodings": 1})
     return _add_shares(out, doc_ids, m)
+
+
+def mixed_vectors(a_docs, b_docs, m, u, kind="procrustes", seed=0, device="cpu"):
+    """The three mixed-index versions: plain, centred and calibrated.
+
+    Each is a full (n, d_b) array: real B vectors for M, mapped A vectors for U.
+    """
+    mixed, centered, calibrated = b_docs.copy(), b_docs.copy(), b_docs.copy()
+    if len(u):
+        to_b = _fit(kind, a_docs[m], b_docs[m], seed, device)
+        mapped_u = to_b.transform(a_docs[u])
+        mapped_m = to_b.transform(a_docs[m])
+        mixed[u] = mapped_u
+        mu_b, mu_t = b_docs[m].mean(axis=0), mapped_m.mean(axis=0)
+        # shift mapped vectors by (mean real B - mean mapped B), both measured on M
+        centered[u] = normalize(mapped_u + (mu_b - mu_t))
+        alpha = spread_ratio(b_docs[m], mapped_m, seed)
+        calibrated[u] = mu_b + alpha * (mapped_u - mu_t)
+    return mixed, centered, calibrated
 
 
 def spread_ratio(real_b, mapped_b, seed=0, n_queries=500, n_docs=2000):
