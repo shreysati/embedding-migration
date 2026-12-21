@@ -26,3 +26,6 @@ Method designed on SciFact and FiQA only. Before running NFCorpus, I expect:
 - dual_tail never more than 0.005 below stale at any p, for both new models
 - dual_tail top10_from_m within 0.05 of p at every stage
 - plain mixed with bge-small: top10_from_m near 1.0 at every stage
+
+## 2026-12-21: E2 prediction (before NFCorpus/FiQA)
+dual_tail_hybrid: no missing results at p = 0.05, and nDCG within 0.005 of exact dual_tail at every stage and efSearch.
