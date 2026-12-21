@@ -22,10 +22,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import _path  # noqa: F401, E402
-from src.config import RESULTS_DIR, ROOT  # noqa: E402
+from src.config import MIGRATIONS, MODELS, figures_dir, results_dir  # noqa: E402
 
 DATASETS = [("scifact", "SciFact"), ("nfcorpus", "NFCorpus"), ("fiqa", "FiQA")]
-MODELS = [("mpnet", "MiniLM → MPNet"), ("bge", "MiniLM → bge-small")]
 ADAPTED = ("query_adapter", "mixed", "mixed_calibrated")   # these have one row per adapter
 
 # (strategy, label, colour, marker, line style). The tail-calibrated dual index is ours, so it
@@ -48,9 +47,10 @@ def rows(s, ds, model, strat, adapter):
     return s[(s.dataset == ds) & (s.new_model == model) & (s.strategy == strat) & (s.adapter == ad)].sort_values("p")
 
 
-def grid(datasets):
-    fig, axes = plt.subplots(2, len(datasets), figsize=(7.0, 4.6), sharex=True, sharey=True, squeeze=False)
-    for r, (_, model_label) in enumerate(MODELS):
+def grid(datasets, pairs):
+    fig, axes = plt.subplots(len(pairs), len(datasets), figsize=(7.0, 1.2 + 1.7 * len(pairs)),
+                             sharex=True, sharey=True, squeeze=False)
+    for r, (_, model_label) in enumerate(pairs):
         for c, (_, ds_label) in enumerate(datasets):
             ax = axes[r, c]
             if r == 0:
@@ -83,9 +83,12 @@ def finish(fig, axes, extra_handles, extra_labels, ylabel, path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--adapter", default="procrustes", choices=["procrustes", "lowrank", "mlp"])
+    p.add_argument("--old-model", default="minilm", choices=list(MIGRATIONS))
     args = p.parse_args()
 
-    s = pd.read_csv(RESULTS_DIR / "e1_summary.csv")
+    s = pd.read_csv(results_dir(args.old_model) / "e1_summary.csv")
+    old_label = MODELS[args.old_model]["label"]
+    pairs = [(m, f"{old_label} → {MODELS[m]['label']}") for m in MIGRATIONS[args.old_model] if m in set(s.new_model)]
     datasets = [d for d in DATASETS if d[0] in set(s.dataset)]
     plt.rcParams.update({
         "font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9, "legend.fontsize": 8,
@@ -93,12 +96,12 @@ def main():
         "xtick.direction": "out", "ytick.direction": "out", "legend.frameon": False,
         "pdf.fonttype": 42, "savefig.dpi": 400, "savefig.bbox": "tight",
     })
-    out = ROOT / "figures"
-    out.mkdir(exist_ok=True)
+    out = figures_dir(args.old_model)
+    out.mkdir(parents=True, exist_ok=True)
 
     # quality relative to full rebuild
-    fig, axes = grid(datasets)
-    for r, (model, _) in enumerate(MODELS):
+    fig, axes = grid(datasets, pairs)
+    for r, (model, _) in enumerate(pairs):
         for c, (ds, _) in enumerate(datasets):
             ax = axes[r, c]
             ax.axhline(1.0, color="black", lw=0.8, zorder=1)
@@ -116,8 +119,8 @@ def main():
            out / f"e1_quality_vs_p_{args.adapter}.png")
 
     # bias: share of top 10 from migrated docs
-    fig, axes = grid(datasets)
-    for r, (model, _) in enumerate(MODELS):
+    fig, axes = grid(datasets, pairs)
+    for r, (model, _) in enumerate(pairs):
         for c, (ds, _) in enumerate(datasets):
             ax = axes[r, c]
             ax.plot([0, 1], [0, 1], color="black", lw=0.8, zorder=1)

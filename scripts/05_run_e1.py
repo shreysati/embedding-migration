@@ -25,13 +25,12 @@ import numpy as np
 import pandas as pd
 
 import _path  # noqa: F401
-from src.config import RESULTS_DIR
+from src.config import MIGRATIONS, results_dir
 from src.data import load_beir
 from src.embed import get_embeddings, is_cached
 from src.metrics import evaluate
 from src.migration import migrated_ids, neighbour_agreement, run_stage
 
-OLD = "minilm"
 P_VALUES = [0.0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
 
 
@@ -48,9 +47,9 @@ def load_vectors(ds, key):
 PER_QUERY = ["stale", "full_rebuild", "dual_rrf", "dual_calibrated", "dual_tail", "mixed_calibrated", "query_adapter"]
 
 
-def save_per_query(per_query):
+def save_per_query(per_query, out):
     cols = ["dataset", "new_model", "seed", "p", "strategy", "query_id", "ndcg@10"]
-    pd.DataFrame(per_query, columns=cols).to_csv(RESULTS_DIR / "e1_per_query.csv.gz", index=False)
+    pd.DataFrame(per_query, columns=cols).to_csv(out / "e1_per_query.csv.gz", index=False)
 
 
 def summarize(runs):
@@ -81,21 +80,26 @@ def summarize(runs):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--datasets", nargs="+", default=["scifact", "nfcorpus", "fiqa"])
-    p.add_argument("--new-models", nargs="+", default=["mpnet", "bge"])
+    p.add_argument("--old-model", default="minilm", choices=list(MIGRATIONS),
+                   help="minilm (local models) or ada002 (OpenAI models, see 09_embed_api.py)")
+    p.add_argument("--new-models", nargs="+", default=None, help="default: the old model's usual pair")
     p.add_argument("--adapters", nargs="+", default=["procrustes", "lowrank", "mlp"])
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--ps", nargs="+", type=float, default=P_VALUES)
     args = p.parse_args()
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    old = args.old_model
+    new_models = args.new_models or MIGRATIONS[old]
+    out = results_dir(old)
+    out.mkdir(parents=True, exist_ok=True)
     rows, per_query = [], []
     for name in args.datasets:
         ds = load_beir(name)
-        a_docs, a_q = load_vectors(ds, OLD)
-        for new in args.new_models:
+        a_docs, a_q = load_vectors(ds, old)
+        for new in new_models:
             b_docs, b_q = load_vectors(ds, new)
             agreement_full = neighbour_agreement(a_docs, a_q, b_docs, b_q)
-            print(f"\n{name} {OLD}->{new}: models agree on {agreement_full:.3f} of each query's top 10")
+            print(f"\n{name} {old}->{new}: models agree on {agreement_full:.3f} of each query's top 10")
             for seed in range(args.seeds):
                 order = np.random.default_rng(seed).permutation(len(ds.doc_ids))
                 for frac in args.ps:
@@ -131,18 +135,18 @@ def main():
                         line += "  | top10 from M: " + " ".join(f"{lab} {v:.2f}" for lab, v in share)
                     print(f"  seed {seed}  p={frac:<4}  {line}  ({time.time() - t0:.0f}s)")
                 # save as we go, so a crash doesn't lose finished datasets
-                pd.DataFrame(rows).to_csv(RESULTS_DIR / "e1_runs.csv", index=False)
-                save_per_query(per_query)
+                pd.DataFrame(rows).to_csv(out / "e1_runs.csv", index=False)
+                save_per_query(per_query, out)
 
     runs = pd.DataFrame(rows)
-    runs.to_csv(RESULTS_DIR / "e1_runs.csv", index=False)
+    runs.to_csv(out / "e1_runs.csv", index=False)
     summary, pstar = summarize(runs)
-    summary.to_csv(RESULTS_DIR / "e1_summary.csv", index=False)
-    pstar.to_csv(RESULTS_DIR / "e1_pstar.csv", index=False)
+    summary.to_csv(out / "e1_summary.csv", index=False)
+    pstar.to_csv(out / "e1_pstar.csv", index=False)
     print("\np* (smallest migrated fraction from which a strategy stays at 95%+ of full-rebuild nDCG@10):")
     table = pstar.set_index(["strategy", "adapter", "dataset", "new_model"])["p_star"].unstack(["dataset", "new_model"])
     print(table.to_string())
-    print(f"\nSaved e1_runs.csv, e1_summary.csv and e1_pstar.csv in {RESULTS_DIR}")
+    print(f"\nSaved e1_runs.csv, e1_summary.csv and e1_pstar.csv in {out}")
 
 
 if __name__ == "__main__":

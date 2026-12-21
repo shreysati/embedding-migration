@@ -29,14 +29,13 @@ import numpy as np
 import pandas as pd
 
 import _path  # noqa: F401
-from src.config import RESULTS_DIR
+from src.config import MIGRATIONS, results_dir
 from src.data import load_beir
 from src.embed import get_embeddings, is_cached
 from src.hnsw_migration import GrowingIndex, build_hnsw, run_stage_hnsw, top10_overlap
 from src.metrics import evaluate
 from src.migration import dual_tail, migrated_ids, mixed_vectors, rrf_merge, search, to_run
 
-OLD = "minilm"
 K = 100
 P_VALUES = [0.05, 0.2, 0.4, 0.6, 0.8]
 EF_VALUES = [100, 200, 400]
@@ -69,27 +68,31 @@ def exact_runs(a_docs, a_q, b_docs, b_q, calibrated, doc_ids, query_ids, m, u):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--datasets", nargs="+", default=["scifact", "nfcorpus", "fiqa"])
-    p.add_argument("--new-models", nargs="+", default=["mpnet", "bge"])
+    p.add_argument("--old-model", default="minilm", choices=list(MIGRATIONS))
+    p.add_argument("--new-models", nargs="+", default=None, help="default: the old model's usual pair")
     p.add_argument("--seeds", type=int, default=1)
     p.add_argument("--ps", nargs="+", type=float, default=P_VALUES)
     p.add_argument("--efs", nargs="+", type=int, default=EF_VALUES)
     args = p.parse_args()
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    old = args.old_model
+    new_models = args.new_models or MIGRATIONS[old]
+    out = results_dir(old)
+    out.mkdir(parents=True, exist_ok=True)
     rows = []
     for name in args.datasets:
         ds = load_beir(name)
-        a_docs, a_q = load_vectors(ds, OLD)
+        a_docs, a_q = load_vectors(ds, old)
         t0 = time.time()
         a_index = build_hnsw(a_docs)
         a_build = time.time() - t0
         print(f"\n{name}: old HNSW index over {len(a_docs):,} docs built in {a_build:.0f}s")
-        for new in args.new_models:
+        for new in new_models:
             b_docs, b_q = load_vectors(ds, new)
             t0 = time.time()
             b_full = build_hnsw(b_docs)
             b_full_build = time.time() - t0
-            print(f"{name} {OLD}->{new}: full rebuild HNSW index built in {b_full_build:.0f}s")
+            print(f"{name} {old}->{new}: full rebuild HNSW index built in {b_full_build:.0f}s")
             for seed in range(args.seeds):
                 order = np.random.default_rng(seed).permutation(len(ds.doc_ids))
                 b_m = GrowingIndex(b_docs.shape[1])
@@ -137,10 +140,10 @@ def main():
                         print(f"  seed {seed} p={frac:<4} ef={ef:<3} {text}  | missing: {miss}")
                     print(f"  seed {seed} p={frac:<4} new index +{len(order[:n_done]):,} docs total, "
                           f"add {add_s:.1f}s; mixed index rebuild {mixed_build:.0f}s")
-                pd.DataFrame(rows).to_csv(RESULTS_DIR / "e2_runs.csv", index=False)
+                pd.DataFrame(rows).to_csv(out / "e2_runs.csv", index=False)
 
     runs = pd.DataFrame(rows)
-    runs.to_csv(RESULTS_DIR / "e2_runs.csv", index=False)
+    runs.to_csv(out / "e2_runs.csv", index=False)
     print("\nStage lines show nDCG@10 (share of top 10 matching exact search).")
 
     # how much each strategy loses by going from exact search to HNSW, averaged over datasets/models/p
@@ -159,7 +162,7 @@ def main():
         stale = low_ef[low_ef.strategy == "stale"].set_index(["dataset", "new_model", "seed", "p"])["ndcg@10"]
         gain = sub.set_index(["dataset", "new_model", "seed", "p"])["ndcg@10"] - stale
         print(gain.groupby(["dataset", "new_model", "p"]).mean().unstack("p").round(3).to_string())
-    print(f"\nSaved {RESULTS_DIR / 'e2_runs.csv'}")
+    print(f"\nSaved {out / 'e2_runs.csv'}")
 
 
 if __name__ == "__main__":

@@ -284,6 +284,31 @@ under 10% of documents, it skips the graph and scans those documents exactly, wh
 cheap precisely because there are few of them. The 10% cutoff was fixed before running E2
 on NFCorpus and FiQA.
 
+## Second migration: OpenAI models through OpenRouter
+
+Everything above starts from MiniLM. To check that the results aren't specific to one old
+model, the same experiments run on a migration that real teams made: OpenAI's
+`text-embedding-ada-002` (old) to `text-embedding-3-small` and `text-embedding-3-large`
+(new), with 1536- and 3072-dimensional vectors, called through
+[OpenRouter](https://openrouter.ai)'s embeddings API.
+
+```
+set OPENROUTER_API_KEY=sk-or-...                      # CMD; only lasts for this window
+uv run python scripts/09_embed_api.py                 # dry run: availability, price, cost estimate
+uv run python scripts/09_embed_api.py --go            # embed, stops before passing --max-dollars (default 6)
+uv run python scripts/05_run_e1.py --old-model ada002 --adapters procrustes
+uv run python scripts/06_plot_e1.py --old-model ada002
+uv run python scripts/07_significance.py --old-model ada002
+uv run python scripts/08_run_e2.py --old-model ada002
+```
+
+Results go to `results/from_ada002/` and figures to `figures/from_ada002/`, so the MiniLM
+results are left alone. The vectors are cached like the local models' and saved every
+5,000 texts, so a stopped run carries on without paying twice. The API models can change
+behind the same name, so the cached vectors (and the date they were made, in each
+`info.json`) are the record of what was measured. The API key is read from the
+environment and never written to disk.
+
 ## Data and models
 
 | Dataset (BEIR) | Documents | Test queries |
@@ -336,6 +361,7 @@ embedding-migration/
 │   ├── migration.py        E1 migration stages, serving strategies, RRF, agreement
 │   ├── stats.py            paired randomization test, bootstrap interval, Holm correction
 │   ├── hnsw_migration.py   E2: filtered and growing HNSW indexes, strategies on HNSW
+│   ├── openrouter.py       API embedding client: batching, retries, spending cap
 │   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
@@ -347,12 +373,14 @@ embedding-migration/
 │   ├── 06_plot_e1.py
 │   ├── 07_significance.py
 │   ├── 08_run_e2.py
+│   ├── 09_embed_api.py
 │   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
 ├── tests/
 │   ├── test_pipeline.py
 │   ├── test_e0.py
 │   ├── test_e1.py
 │   ├── test_e2.py
+│   ├── test_openrouter.py
 │   └── test_stats.py
 ├── results/                CSV outputs
 └── figures/                plots

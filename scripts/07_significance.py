@@ -18,7 +18,7 @@ Writes results/e1_significance.csv.
 import pandas as pd
 
 import _path  # noqa: F401
-from src.config import RESULTS_DIR
+from src.config import MIGRATIONS, results_dir
 from src.stats import bootstrap_ci, holm, randomization_test
 
 OURS = "dual_tail"
@@ -27,8 +27,12 @@ MARGIN = 0.005   # nDCG@10 points we'd call "no worse", set before looking at th
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--old-model", default="minilm", choices=list(MIGRATIONS))
+    out = results_dir(ap.parse_args().old_model)
     # read ids as text: FiQA's look like numbers, and mixed types would stop queries matching up
-    pq = pd.read_csv(RESULTS_DIR / "e1_per_query.csv.gz", dtype={"query_id": str, "doc_id": str})
+    pq = pd.read_csv(out / "e1_per_query.csv.gz", dtype={"query_id": str, "doc_id": str})
     pq = pq[(pq.p > 0) & (pq.p < 1)]
     # average over seeds first; adapter is "-" for strategies without one
     pq = pq.groupby(["dataset", "new_model", "p", "strategy", "query_id"], as_index=False)["ndcg@10"].mean()
@@ -50,7 +54,7 @@ def main():
     res["p_holm"] = holm(res.p_value)
     res["significant"] = res.p_holm < 0.05
     res["non_inferior"] = res.ci_low > -MARGIN
-    res.to_csv(RESULTS_DIR / "e1_significance.csv", index=False)
+    res.to_csv(out / "e1_significance.csv", index=False)
 
     pd.set_option("display.width", 160)
     for base in BASELINES:
@@ -68,7 +72,7 @@ def main():
                 print(worse[["dataset", "new_model", "p", "mean_diff", "ci_low"]].to_string(index=False))
     counts = res.groupby("dataset").n_queries.agg(["min", "max"])
     print("\nqueries per comparison:", ", ".join(f"{d} {r['min']}-{r['max']}" for d, r in counts.iterrows()))
-    print(f"Saved {RESULTS_DIR / 'e1_significance.csv'}")
+    print(f"Saved {out / 'e1_significance.csv'}")
 
 
 if __name__ == "__main__":

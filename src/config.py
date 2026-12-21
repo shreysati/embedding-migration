@@ -20,25 +20,63 @@ EXPECTED_SIZES = {
     "fiqa": {"docs": 57638, "test_queries": 648},
 }
 
-# minilm is the old model (A), mpnet and bge are the two upgrades (B1, B2).
-# bge needs this instruction in front of queries only. The other two take plain text.
+# Two migrations. Local models: minilm is the old model (A), mpnet and bge are the two
+# upgrades. API models through OpenRouter: ada002 is the old model, te3small and te3large
+# the upgrades (the real switch OpenAI users made in 2024).
+# bge needs this instruction in front of queries only. The others take plain text.
 MODELS = {
     "minilm": {
         "name": "sentence-transformers/all-MiniLM-L6-v2",
+        "label": "MiniLM",
         "dim": 384,
         "query_prefix": "",
     },
     "mpnet": {
         "name": "sentence-transformers/all-mpnet-base-v2",
+        "label": "MPNet",
         "dim": 768,
         "query_prefix": "",
     },
     "bge": {
         "name": "BAAI/bge-small-en-v1.5",
+        "label": "bge-small",
         "dim": 384,
         "query_prefix": "Represent this sentence for searching relevant passages: ",
     },
+    "ada002": {
+        "name": "openai/text-embedding-ada-002",
+        "label": "ada-002",
+        "dim": 1536,
+        "query_prefix": "",
+        "api": True,
+    },
+    "te3small": {
+        "name": "openai/text-embedding-3-small",
+        "label": "3-small",
+        "dim": 1536,
+        "query_prefix": "",
+        "api": True,
+    },
+    "te3large": {
+        "name": "openai/text-embedding-3-large",
+        "label": "3-large",
+        "dim": 3072,
+        "query_prefix": "",
+        "api": True,
+    },
 }
+
+# which new models go with which old model
+MIGRATIONS = {"minilm": ["mpnet", "bge"], "ada002": ["te3small", "te3large"]}
+
+
+def results_dir(old="minilm"):
+    """Where an experiment's CSVs go. The MiniLM migration keeps the original results/ folder."""
+    return RESULTS_DIR if old == "minilm" else RESULTS_DIR / f"from_{old}"
+
+
+def figures_dir(old="minilm"):
+    return ROOT / "figures" if old == "minilm" else ROOT / "figures" / f"from_{old}"
 
 # Published nDCG@10 (x100) with every doc in the index. We count anything within 1.5 as a match.
 # minilm and mpnet come from the MTEB results repo (github.com/embeddings-benchmark/results,

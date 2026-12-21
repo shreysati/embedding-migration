@@ -37,6 +37,8 @@ def load_model(model_key, device=None, attn=None):
     attn can be "eager" to skip PyTorch's fused attention kernels. Slower, but
     useful if those kernels crash on your GPU. None means the default (sdpa).
     """
+    if MODELS[model_key].get("api"):
+        raise SystemExit(f"{model_key} is an API model. Embed it with scripts/09_embed_api.py.")
     from sentence_transformers import SentenceTransformer
     model_kwargs = {"attn_implementation": attn} if attn else {}
     model = SentenceTransformer(MODELS[model_key]["name"], device=device or pick_device(), model_kwargs=model_kwargs)
@@ -167,7 +169,10 @@ def get_embeddings(dataset, model_key, kind, model=None, cache_dir=CACHE_DIR, ba
         "model": MODELS[model_key]["name"],
         "max_seq_length": getattr(model, "max_seq_length", None),
         "attention": getattr(model, "attn_used", None),
+        "api_tokens": getattr(model, "tokens_used", None),
+        "api_truncated_texts": getattr(model, "truncated", None),
         f"{kind}_count": len(ids),
+        f"{kind}_made": time.strftime("%Y-%m-%d"),
         f"{kind}_seconds": round(seconds, 1),
         f"{kind}_query_prefix": prefix if kind == "queries" else None,
     })
