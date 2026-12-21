@@ -25,8 +25,8 @@ Course project for CSC2508.
 | Stage | Contents | Status |
 | --- | --- | --- |
 | Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | Done: all 9 within 0.1 nDCG@10 of MTEB |
-| E0 | Reproduce Drift-Adapter on AG News | Code ready |
-| E1 | Serving strategies across *p* | Planned |
+| E0 | Reproduce Drift-Adapter on AG News | Done: latency reproduced, accuracy not (see below) |
+| E1 | Serving strategies across *p* | Done with Procrustes (3 seeds); trained adapters and significance tests to run |
 | E2 | HNSW effect on translated vectors | Planned |
 | E3 | Re-embedding order | Planned |
 
@@ -64,6 +64,9 @@ uv run python scripts/01_download_data.py      # BEIR datasets into data/
 uv run python scripts/02_embed.py              # embeddings into cache/
 uv run python scripts/03_check_baselines.py    # results/baselines.csv, results/hnsw_check.csv
 uv run python scripts/04_reproduce_drift_adapter.py   # E0, results/e0_runs.csv, results/e0_summary.csv
+uv run python scripts/05_run_e1.py             # E1, results/e1_runs.csv, e1_summary.csv, e1_pstar.csv
+uv run python scripts/06_plot_e1.py            # figures/e1_quality_vs_p_*.png, e1_bias_vs_p_*.png
+uv run python scripts/07_significance.py       # results/e1_significance.csv
 ```
 
 ### `02_embed.py` options
@@ -108,6 +111,147 @@ per-query time when all queries are mapped in one batch.
 
 A sample run for checking things work: `--n-db 20000 --n-queries 2000`.
 
+### E0 result
+
+Full run: 120,000 database articles, 7,600 queries, 5 seeds.
+
+| Method | ARR | Paper's ARR | Batched latency per query |
+| --- | --- | --- | --- |
+| MiniLM queries on MiniLM index (no adapter) | 0.546 | – | – |
+| Procrustes | 0.500 | 0.974 | 3.1 µs |
+| Low-rank affine | 0.308 | 0.983 | 2.6 µs |
+| Residual MLP | 0.482 | 0.992 | 7.1 µs |
+
+The speed matches the paper; the accuracy does not. Every adapter lands at or below plain
+MiniLM search. That is expected once you notice what an adapter can and can't do: it moves
+the query, but the documents are still MiniLM vectors, so the best it can hope for is to
+return MiniLM's own neighbours. On AG News, MiniLM and MPNet only share about half of each
+query's top 10, so that is the ceiling. Scoring against MiniLM's own neighbours instead
+(`recall@10_old_truth`) does not rescue the adapters either, which rules out a mistake in
+the ground truth. This ceiling is what E1 tests on real retrieval tasks.
+
+## E1: serving queries mid-migration
+
+`05_run_e1.py` simulates a migration from MiniLM (*A*) to MPNet or bge-small (*B*) on the
+three BEIR datasets. A random order decides which documents get re-embedded first; at
+stage *p* the first ⌈*pN*⌉ documents in that order are migrated (set *M*) and the rest are
+not (*U*). The sets are nested, so later stages contain earlier ones. Every strategy is
+scored with nDCG@10 and Recall@100 against the BEIR relevance labels, at
+*p* = 0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8 and 1, with 3 seeds (3 different orders).
+
+| Strategy | What gets searched | Query encodings |
+| --- | --- | --- |
+| `stale` | All documents as *A* vectors, *A* query. Ignores the migration | 1 |
+| `dual_rrf` | *A* index over *U* and *B* index over *M*, merged with reciprocal rank fusion (k = 60) | 2 |
+| `dual_rrf_all_a` | Same, but the *A* index still holds every document (old index left untouched) | 2 |
+| `query_adapter` | All documents as *A* vectors; *B* query mapped into *A* space by an adapter trained on *M* | 1 |
+| `mixed` | One *B*-space index: real *B* vectors for *M*, *A* vectors mapped into *B* space for *U* | 1 |
+| `mixed_centered` | `mixed`, with the mapped vectors shifted so their mean matches the real *B* vectors in *M* | 1 |
+| `mixed_calibrated` | `mixed`, with the mapped vectors shifted and rescaled so their scores have the same mean and spread as real *B* scores | 1 |
+| `dual_sized` | The two `dual_rrf` lists, merged by estimated overall rank (rank ÷ share of corpus the list covers) | 2 |
+| `dual_calibrated` | The two `dual_rrf` lists, merged by score after moving each query's *A* scores onto its *B* scale by matching mean and spread | 2 |
+| `dual_tail` | Same, but the *A*-to-*B* map is fitted on the top 100 of each model's ranking of *M* | 2 |
+| `full_rebuild` | Everything re-embedded with *B*. The target, the same at every *p* | 1 |
+
+Adapters (Procrustes, low-rank affine, residual MLP, same settings as E0) are trained only
+on documents in *M*, since those are the only pairs that exist mid-migration. They need at
+least two migrated documents, so they start at *p* = 0.05. Search is exact here so that
+index error doesn't mix in; E2 looks at HNSW.
+
+Why `mixed_centered`: some models, bge-small in particular, place all their vectors near
+one shared direction, so a *B* query scores fairly high against any real *B* document.
+Mapped *A* vectors don't have that offset. In a plain mixed index the real *B* documents
+then beat the mapped ones almost regardless of relevance, and the top 10 fills with
+migrated documents. On SciFact with bge-small, plain `mixed` scored close to
+*p* × full rebuild at every stage, which is what you'd see if only migrated documents could
+ever be retrieved. Shifting the mapped vectors by (mean of real *B* − mean of mapped *B*),
+both measured on *M*, removes the offset. It needs nothing beyond the pairs the adapter
+is already trained on.
+
+Centring alone only half works: re-normalizing afterwards undoes part of the shift, and
+the spread of scores still differs. `mixed_calibrated` skips the re-normalizing (an
+inner-product index doesn't need unit vectors) and maps each translated vector *t* to
+μ_B + α(*t* − μ_T), where α makes translated scores as spread out as real ones. α is
+measured on *M* with other migrated documents as stand-in queries, so no queries or labels
+are used. A least-squares slope would be the obvious choice for α, but it shrinks
+translated scores toward the mean, which means a translated document can never reach the
+top.
+
+RRF has the same kind of problem. It gives rank 1 of a list over 5% of the corpus the same
+weight as rank 1 of a list over 95%, so the small list takes far too many slots.
+`dual_sized` corrects for list size using ranks alone, but it throws away how strong each
+match is (the best migrated document always lands near rank 1/*p*). `dual_calibrated`
+uses scores instead. For each query it scores a sample of up to 1,000 migrated documents
+with both models, since those have both vectors, and turns every *A* score *x* into
+μ_B + σ_B(*x* − μ_A)/σ_A using that query's means and spreads. This is the z-score
+normalization used in metasearch. The two lists are then merged by score.
+
+Matching mean and spread assumes the top of the two score distributions has the same
+shape. On FiQA with bge-small it doesn't, and `dual_calibrated` let almost no migrated
+documents into the top 10. `dual_tail` fits the map where the ranking happens. For each
+query it searches *M* with both models (the old index still holds *M*'s *A* vectors), pairs
+the *r*-th best *A* score with the *r*-th best *B* score for *r* = 1…100, and fits a line
+through those pairs. That line maps *U*'s *A* scores onto the *B* scale. It needs no labels,
+and costs one extra search of *M* per query.
+
+`dual_rrf_all_a` has a similar problem for a different reason: a migrated document appears
+in both lists, RRF adds its two scores, and so migrated documents get pushed up.
+
+Also recorded:
+
+- **Neighbour agreement**: the share of each query's top 10 that *A* and *B* have in
+  common, averaged over queries. `agreement_full` uses every document; `agreement_est`
+  uses only the migrated ones, which is what someone could actually measure mid-migration.
+- **Top 10 from M** (`top10_from_m`): the share of each query's top 10 that are migrated
+  documents. Full rebuild gives the unbiased value (about *p*); a strategy well above it
+  is favouring migrated documents.
+- **p\***: the smallest *p* from which a strategy stays at or above 95% of full-rebuild
+  nDCG@10 for the rest of the migration. If the old model alone is already within 95%,
+  stale gets p\* = 0, which means the migration barely changes quality on that dataset.
+- Cost: ms per query, index size in MB, and query encodings per query.
+
+`06_plot_e1.py` draws two figures, one panel per dataset and new model (pick the adapter
+with `--adapter`):
+
+- `figures/e1_quality_vs_p_<adapter>.png`: nDCG@10 relative to full rebuild, with a band
+  of ±1 std over seeds.
+- `figures/e1_bias_vs_p_<adapter>.png`: share of the top 10 that are migrated documents.
+  The diagonal is the unbiased value.
+
+A quick check on one dataset: `uv run python scripts/05_run_e1.py --datasets scifact --seeds 1`.
+
+`07_significance.py` compares `dual_tail` with the other strategies query by query, using
+the per-query scores that `05_run_e1.py` saves in `results/e1_per_query.csv.gz`. Each
+query's nDCG@10 is averaged over the three migration orders first. Then, for every
+dataset, model and stage, it reports the mean difference, a 95% bootstrap interval and a
+paired randomization test (Smucker et al., 2007), Holm-corrected across the whole table.
+Against stale it also checks non-inferiority: the interval's lower end must be above
+−0.005 nDCG@10, a margin fixed before running the test.
+
+### E1 result (Procrustes adapters, 3 seeds)
+
+p\*: the smallest migrated fraction from which a strategy stays at 95%+ of full-rebuild
+nDCG@10. "–" means it never gets there before the rebuild is finished.
+
+| Strategy | SciFact → MPNet | SciFact → bge | NFCorpus → MPNet | NFCorpus → bge | FiQA → MPNet | FiQA → bge |
+| --- | --- | --- | --- | --- | --- | --- |
+| stale | 0 | – | – | – | – | – |
+| `dual_rrf` | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
+| `query_adapter` | – | – | – | – | – | – |
+| `mixed_calibrated` | 1.0 | 1.0 | 0.8 | 1.0 | 1.0 | 1.0 |
+| `dual_calibrated` | 0 | 0.8 | 0.2 | 0.8 | 1.0 | 1.0 |
+| `dual_tail` | 0 | 0.6 | 0.1 | 0.4 | 1.0 | 0.6 |
+
+(For SciFact → MPNet, stale is already within 95% of the rebuild, so p\* = 0 there says
+little.) In every run, `dual_tail` stayed within 0.004 nDCG@10 of stale or above it, and
+its share of migrated documents in the top 10 tracked *p* within 0.03. Plain RRF fell up to
+0.15 below stale mid-migration. The query adapter never reached stale on any pair.
+
+**Held-out check.** `mixed_calibrated`, `dual_calibrated` and `dual_tail` were designed
+while looking at SciFact and FiQA only. Before running NFCorpus, the expected outcome was
+written in NOTES.md and committed: `dual_tail` never more than 0.005 below stale, its
+top-10 share within 0.05 of *p*, and plain mixed with bge-small near 1.0. All three held.
+
 ## Data and models
 
 | Dataset (BEIR) | Documents | Test queries |
@@ -133,13 +277,12 @@ with published results. A gap of up to about 1.5 points is treated as a match.
 
 | nDCG@10 (×100) | SciFact | NFCorpus | FiQA |
 | --- | --- | --- | --- |
-| MiniLM | 64.5 | 31.7 | — |
-| MPNet | 65.6 | — | 50.0 |
-| bge-small | 71.3 | 34.3 | 40.3 |
+| MiniLM | 64.5 (64.5) | 31.6 (31.6) | 36.9 (36.9) |
+| MPNet | 65.6 (65.6) | 33.3 (33.3) | 50.0 (50.0) |
+| bge-small | 71.3 (71.3) | 34.3 (34.3) | 40.3 (40.3) |
 
-Sources: bge-small model card (MTEB); MPNet values as quoted from MTEB in the
-fin-mpnet-base model card; MiniLM from arXiv 2609.15576. Missing values are still to be
-filled in from the MTEB leaderboard (`PUBLISHED_NDCG10` in `src/config.py`).
+Ours first, published in brackets. Published values: MiniLM and MPNet from the MTEB results
+repository, bge-small from its model card (`PUBLISHED_NDCG10` in `src/config.py`).
 
 The same script builds an HNSW index (M = 32, efConstruction = 200) over each collection
 and reports ANN recall@10 against exact search for efSearch from 16 to 256.
@@ -158,6 +301,8 @@ embedding-migration/
 │   ├── adapters.py         Procrustes, low-rank affine, residual MLP
 │   ├── agnews.py           AG News loader
 │   ├── e0.py               E0 comparison (ground truth, ARR, latency)
+│   ├── migration.py        E1 migration stages, serving strategies, RRF, agreement
+│   ├── stats.py            paired randomization test, bootstrap interval, Holm correction
 │   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
@@ -165,11 +310,17 @@ embedding-migration/
 │   ├── 02_embed.py
 │   ├── 03_check_baselines.py
 │   ├── 04_reproduce_drift_adapter.py
+│   ├── 05_run_e1.py
+│   ├── 06_plot_e1.py
+│   ├── 07_significance.py
 │   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
 ├── tests/
 │   ├── test_pipeline.py
-│   └── test_e0.py
-└── results/                CSV outputs
+│   ├── test_e0.py
+│   ├── test_e1.py
+│   └── test_stats.py
+├── results/                CSV outputs
+└── figures/                plots
 ```
 
 `data/`, `cache/` and `.venv/` are not tracked.
@@ -193,3 +344,8 @@ embedding-migration/
 - Malkov and Yashunin. Efficient and robust approximate nearest neighbor search using
   hierarchical navigable small world graphs. IEEE TPAMI, 2020.
 - Douze et al. The Faiss library. arXiv:2401.08281, 2024.
+- Cormack, Clarke and Buettcher. Reciprocal rank fusion outperforms Condorcet and
+  individual rank learning methods. SIGIR, 2009.
+- Montague and Aslam. Relevance score normalization for metasearch. CIKM, 2001.
+- Smucker, Allan and Carterette. A comparison of statistical significance tests for
+  information retrieval evaluation. CIKM, 2007.
