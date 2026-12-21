@@ -1,0 +1,6 @@
+method,r10_arr_mean,r10_arr_std,mrr_arr_mean,mrr_arr_std,cos_to_old_query_mean,cos_to_old_query_std,recall@10_old_truth_mean,recall@10_old_truth_std,latency_us_mean,latency_us_std,batch_latency_us_mean,batch_latency_us_std,paper_r10_arr,paper_mrr_arr,paper_latency_us
+new_model_direct,1.0,,1.0,,,,,,0.0,,,,,,
+stale_old_model,0.5459,,0.6302,,1.0,,0.9911,,0.0,,,,,,
+procrustes,0.5004,0.0002,0.5287,0.0014,0.6748,0.0001,0.5192,0.0006,37.3451,2.378,3.1137,0.4854,0.974,0.965,3.1
+lowrank,0.3082,0.0005,0.2941,0.002,0.6667,0.0005,0.3389,0.0011,100.7481,4.2335,2.634,0.1453,0.983,0.975,4.7
+mlp,0.4822,0.0016,0.5084,0.0023,0.7625,0.0002,0.5252,0.0012,239.3336,12.489,7.0883,0.431,0.992,0.988,8.0
