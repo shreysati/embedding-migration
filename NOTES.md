@@ -20,3 +20,9 @@
 - Recall vs old model's own neighbours: stale 0.994, adapters 0.42-0.57. So scoring against old-model
   ground truth doesn't explain the paper's numbers either.
 - Batched latency 2.8-6.5 us per query, close to the paper's 3.1-8.0 us.
+
+## 2026-12-20: prediction for NFCorpus (held out)
+Method designed on SciFact and FiQA only. Before running NFCorpus, I expect:
+- dual_tail never more than 0.005 below stale at any p, for both new models
+- dual_tail top10_from_m within 0.05 of p at every stage
+- plain mixed with bge-small: top10_from_m near 1.0 at every stage
