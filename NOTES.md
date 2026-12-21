@@ -29,3 +29,8 @@ Method designed on SciFact and FiQA only. Before running NFCorpus, I expect:
 
 ## 2026-12-21: E2 prediction (before NFCorpus/FiQA)
 dual_tail_hybrid: no missing results at p = 0.05, and nDCG within 0.005 of exact dual_tail at every stage and efSearch.
+
+## 2026-12-21: prediction for ada-002 -> 3-small / 3-large (held out)
+- dual_tail never more than 0.005 below stale at any p (E1, exact search)
+- dual_tail top10_from_m within 0.05 of p at every stage
+- dual_tail_hybrid has no missing results in E2
