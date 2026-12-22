@@ -32,7 +32,7 @@ import _path  # noqa: F401
 from src.config import MIGRATIONS, results_dir
 from src.data import load_beir
 from src.embed import get_embeddings, is_cached
-from src.hnsw_migration import GrowingIndex, build_hnsw, run_stage_hnsw, top10_overlap
+from src.hnsw_migration import GrowingIndex, build_hnsw, run_stage_hnsw, split_overlap, top10_overlap
 from src.metrics import evaluate
 from src.migration import dual_tail, migrated_ids, mixed_vectors, rrf_merge, search, to_run
 
@@ -113,6 +113,7 @@ def main():
 
                     exact = exact_runs(a_docs, a_q, b_docs, b_q, calibrated, ds.doc_ids, ds.query_ids, m, u)
                     exact_ndcg = {s: evaluate(r, ds.qrels)["ndcg@10"] for s, r in exact.items()}
+                    m_ids = {ds.doc_ids[j] for j in m}
                     for ef in args.efs:
                         results = run_stage_hnsw(a_index, b_full, b_m, mixed_index, a_q, b_q,
                                                  ds.doc_ids, ds.query_ids, m, u, K, ef, a_docs, b_docs)
@@ -121,11 +122,13 @@ def main():
                             score = evaluate(run, ds.qrels)
                             ref_name = "dual_tail" if strategy == "dual_tail_hybrid" else strategy
                             overlap = top10_overlap(run, exact[ref_name])
+                            native_rec, other_rec = split_overlap(run, exact[ref_name], m_ids)
                             line[strategy] = (score["ndcg@10"], overlap)
                             rows.append({
                                 "dataset": name, "new_model": new, "seed": seed, "p": frac, "ef_search": ef,
                                 "strategy": strategy, "ndcg@10": score["ndcg@10"], "recall@100": score["recall@100"],
                                 "exact_ndcg@10": exact_ndcg[ref_name], "top10_overlap_with_exact": overlap,
+                                "recall10_migrated_docs": native_rec, "recall10_unmigrated_docs": other_rec,
                                 "ms_per_query": info["ms_per_query"], "short": info["short"],
                                 "old_index_build_s": a_build, "full_index_build_s": b_full_build,
                                 "new_index_add_s": add_s, "mixed_index_build_s": mixed_build,
@@ -154,6 +157,20 @@ def main():
                        ("short", "share of possible results HNSW didn't return")):
         print(f"\n{title} (mean over datasets, models and p):")
         print(runs.pivot_table(index="strategy", columns="ef_search", values=col, aggfunc="mean").round(4).to_string())
+    # RQ2: in the mixed index, unmigrated docs are translated vectors. Are they harder to find?
+    mixed = runs[runs.strategy == "mixed_calibrated"]
+    if len(mixed):
+        print("\nmixed index: HNSW recall of exact top 10, native (migrated) vs translated (unmigrated) docs")
+        split = mixed.pivot_table(index="ef_search", values=["recall10_migrated_docs", "recall10_unmigrated_docs"],
+                                  aggfunc="mean").round(4)
+        print(split.rename(columns={"recall10_migrated_docs": "native", "recall10_unmigrated_docs": "translated"})
+              .to_string())
+        by_p = mixed[mixed.ef_search == mixed.ef_search.min()]
+        print("by p at the smallest efSearch (native / translated):")
+        tab = by_p.groupby("p")[["recall10_migrated_docs", "recall10_unmigrated_docs"]].mean().round(4)
+        print(tab.rename(columns={"recall10_migrated_docs": "native", "recall10_unmigrated_docs": "translated"})
+              .to_string())
+
     low_ef = runs[runs.ef_search == runs.ef_search.min()]
     for strat in ("dual_tail", "dual_tail_hybrid"):
         sub = low_ef[low_ef.strategy == strat]

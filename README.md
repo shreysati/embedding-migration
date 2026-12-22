@@ -26,9 +26,9 @@ Course project for CSC2508.
 | --- | --- | --- |
 | Baselines | Data loading, embedding cache, exact/HNSW search, evaluation | Done: all 9 within 0.1 nDCG@10 of MTEB |
 | E0 | Reproduce Drift-Adapter on AG News | Done: latency reproduced, accuracy not (see below) |
-| E1 | Serving strategies across *p* | Done with Procrustes (3 seeds); trained adapters and significance tests to run |
-| E2 | E1 strategies on HNSW indexes | Code ready |
-| E3 | Re-embedding order | Planned |
+| E1 | Serving strategies across *p* | Done for both migrations, with significance tests |
+| E2 | E1 strategies on HNSW indexes | Done for both migrations; native vs translated split to rerun |
+| E3 | Re-embedding order | Code ready |
 
 ## Requirements
 
@@ -284,6 +284,37 @@ under 10% of documents, it skips the graph and scans those documents exactly, wh
 cheap precisely because there are few of them. The 10% cutoff was fixed before running E2
 on NFCorpus and FiQA.
 
+For RQ2, E2 also splits the mixed index's HNSW recall by document type: of exact
+search's top 10, how many native (migrated) and how many translated (unmigrated)
+documents HNSW finds (`recall10_migrated_docs`, `recall10_unmigrated_docs`).
+
+## E3: re-embedding order
+
+`10_run_e3.py` reruns E1's stages (exact search, Procrustes adapters, 3 seeds) under three
+orders from `src/orders.py`:
+
+| Order | What it re-embeds next |
+| --- | --- |
+| random | a random document (identical to E1) |
+| stratified | k-means (√N clusters, spherical) on the old vectors; every prefix takes each cluster in proportion to its size |
+| coverage | the documents least similar to anything already migrated (greedy farthest-first in steps of 0.5% of the corpus, up to 80%) |
+
+Coverage-first needs only the old vectors, no trained uncertainty model (compare FastFill).
+Orders are computed once per dataset and old model and cached next to the embeddings.
+
+For every strategy it reports p\* and the area under the nDCG@10-vs-*p* curve (trapezoid
+rule over the *p* grid; higher means quality came back sooner). Adapter strategies have no
+score at *p* = 0, so their curves start at stale's score, which is what the system serves
+then. Orders are compared with random query by query: each query's area is averaged over
+seeds, then tested with the paired randomization test and Holm correction. It also records
+how well the migrated set covers the corpus: the average best similarity from unmigrated
+to migrated documents in the old model's space.
+
+```
+uv run python scripts/10_run_e3.py                       # MiniLM migration
+uv run python scripts/10_run_e3.py --old-model ada002    # OpenAI migration
+```
+
 ## Second migration: OpenAI models through OpenRouter
 
 Everything above starts from MiniLM. To check that the results aren't specific to one old
@@ -362,6 +393,7 @@ embedding-migration/
 │   ├── stats.py            paired randomization test, bootstrap interval, Holm correction
 │   ├── hnsw_migration.py   E2: filtered and growing HNSW indexes, strategies on HNSW
 │   ├── openrouter.py       API embedding client: batching, retries, spending cap
+│   ├── orders.py           E3: random, stratified and coverage-first re-embedding orders
 │   └── metrics.py          nDCG@10 and Recall@100 (pytrec_eval)
 ├── scripts/
 │   ├── 00_check_gpu.py
@@ -374,6 +406,7 @@ embedding-migration/
 │   ├── 07_significance.py
 │   ├── 08_run_e2.py
 │   ├── 09_embed_api.py
+│   ├── 10_run_e3.py
 │   └── gpu_stress_test.py  isolates GPU failures (matmul, attention, model)
 ├── tests/
 │   ├── test_pipeline.py
@@ -381,6 +414,7 @@ embedding-migration/
 │   ├── test_e1.py
 │   ├── test_e2.py
 │   ├── test_openrouter.py
+│   ├── test_orders.py
 │   └── test_stats.py
 ├── results/                CSV outputs
 └── figures/                plots

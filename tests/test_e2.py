@@ -17,6 +17,7 @@ from src.hnsw_migration import (  # noqa: E402
     flat_search,
     run_stage_hnsw,
     search,
+    split_overlap,
     tail_line,
     top10_overlap,
 )
@@ -105,3 +106,10 @@ def test_hybrid_fixes_selective_filter():
     assert res["dual_tail_hybrid"][1]["short"] == 0.0
     exact = dual_tail(a, aq, b, bq, ids, qids, m, u, 100)
     assert top10_overlap(res["dual_tail_hybrid"][0], exact) >= top10_overlap(res["dual_tail"][0], exact)
+
+
+def test_split_overlap_counts_each_group():
+    exact = {"q": {"m1": 3, "u1": 2, "u2": 1}}
+    run = {"q": {"m1": 3, "u1": 2, "x": 1}}
+    native, translated = split_overlap(run, exact, {"m1"}, k=3)
+    assert native == 1.0 and translated == 0.5

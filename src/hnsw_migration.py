@@ -201,3 +201,23 @@ def top10_overlap(run_a, run_b, k=10):
         if a or b:
             shares.append(len(a & b) / k)
     return float(np.mean(shares)) if shares else np.nan
+
+
+def split_overlap(run, exact, m_ids, k=10):
+    """HNSW recall of exact search's top k, split into migrated (native) and unmigrated docs.
+
+    For the mixed index the unmigrated docs are the translated vectors, so this is RQ2:
+    are translated docs harder for the graph to find? Pooled over queries.
+    """
+    hit = {True: 0, False: 0}
+    total = {True: 0, False: 0}
+    for qid, docs in exact.items():
+        want = [d for d, _ in sorted(docs.items(), key=lambda x: -x[1])[:k]]
+        got = {d for d, _ in sorted(run.get(qid, {}).items(), key=lambda x: -x[1])[:k]}
+        for d in want:
+            native = d in m_ids
+            total[native] += 1
+            hit[native] += d in got
+    native = hit[True] / total[True] if total[True] else np.nan
+    translated = hit[False] / total[False] if total[False] else np.nan
+    return native, translated
