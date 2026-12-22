@@ -86,9 +86,11 @@ def test_run_e0_end_to_end():
     assert by["mlp"]["r10_arr"] > 0.8 and by["lowrank"]["r10_arr"] > 0.8
 
 
-def test_adapter_cant_beat_the_old_models_own_neighbours():
+def test_adapter_stays_near_stale_when_the_spaces_disagree():
     """If the two spaces disagree on who's a neighbour, mapping the query can't fix that:
-    the best case is the old model's own query, so adapters end up near the stale score."""
+    the adapter still searches the old model's doc vectors, so it ends up near the stale
+    score. (When the spaces mostly agree and the new model reads queries better, an adapter
+    can beat stale. ada-002 to 3-large does.)"""
     new, old = fake_spaces(n=6000, d_new=48, d_old=24, noise=0.02)
     rows = run_e0(old[:5000], old[5000:], new[:5000], new[5000:], n_pairs=4000, seeds=(0,), log=lambda *a: None)
     by = {r["method"]: r for r in rows}

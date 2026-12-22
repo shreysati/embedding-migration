@@ -140,8 +140,10 @@ def share_from_m(run, m_ids, k=10):
 def neighbour_agreement(a_docs, a_q, b_docs, b_q, k=10):
     """How much the two models agree on each query's top-k docs (overlap, averaged).
 
-    This is roughly the ceiling for a query adapter: even a perfect one only gets
-    the old model's neighbours.
+    Low agreement means the new model puts different docs on top, and a query adapter
+    can't get to them: it still searches the old model's doc vectors. High agreement is
+    not a cap, though. A mapped query can beat the old model's own query when the new
+    model reads queries better (ada-002 to 3-large in E1).
     """
     k = min(k, len(a_docs))
     _, ia = search(a_docs, a_q, k)

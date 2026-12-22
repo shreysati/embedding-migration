@@ -10,7 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.adapters import normalize  # noqa: E402
 from src.metrics import evaluate  # noqa: E402
-from src.migration import migrated_ids, neighbour_agreement, rrf_merge, run_stage, share_from_m, sized_merge  # noqa: E402
+from src.migration import (  # noqa: E402
+    migrated_ids,
+    neighbour_agreement,
+    rrf_merge,
+    run_stage,
+    share_from_m,
+    sized_merge,
+)
 
 
 def toy(n_docs=600, n_q=60, d_a=16, d_b=32, seed=0):
@@ -71,7 +78,7 @@ def test_mixed_index_improves_as_migration_goes_on():
 
 def test_mixed_index_never_uses_unmigrated_b_vectors():
     """If the mixed index peeked at real B vectors for unmigrated docs, wrecking those
-    vectors wouldn't change its results. It must not, since it shouldn't see them."""
+    vectors would change its results. They must stay the same, since it shouldn't see them."""
     a_docs, a_q, b_docs, b_q, doc_ids, q_ids, qrels = toy()
     m = migrated_ids(np.random.default_rng(2).permutation(len(doc_ids)), 0.3)
     wrecked = b_docs.copy()
