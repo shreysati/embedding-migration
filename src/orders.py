@@ -9,6 +9,8 @@ gives the migrated set M at stage p, so later stages always contain earlier ones
     coverage    greedy farthest-first: next, re-embed the docs least similar to anything
                 already migrated. These are the docs an adapter has seen least like, and
                 finding them needs only the old vectors, no trained model (unlike FastFill)
+    clusters    (E4) whole k-means clusters one after another, so early on M is a few
+                topics and U is everything else: the opposite of stratified
 
 Orders only depend on the old vectors, so they're cached per dataset and old model.
 """
@@ -20,7 +22,8 @@ import numpy as np
 
 from .config import CACHE_DIR
 
-ORDERS = ["random", "stratified", "coverage"]
+ORDERS = ["random", "stratified", "coverage"]   # the E3 orders
+ALL_ORDERS = ORDERS + ["clusters"]
 
 
 def random_order(n, seed=0):
@@ -75,6 +78,22 @@ def coverage_order(a_docs, seed=0, step_frac=0.005, stop_frac=0.8, block=8192):
     return np.concatenate([head, rng.permutation(rest)])
 
 
+def cluster_order(a_docs, seed=0, n_clusters=10):
+    """Whole clusters one after another, in a random cluster order, shuffled inside each.
+
+    10 clusters, like the cluster order in PoTAS (Byun et al. 2026). Migrating topic by
+    topic makes M and U as different as they can get, which is the hard case for any
+    method that assumes the migrated docs look like the rest.
+    """
+    km = faiss.Kmeans(a_docs.shape[1], n_clusters, niter=20, seed=seed, spherical=True, verbose=False)
+    km.train(np.ascontiguousarray(a_docs, dtype=np.float32))
+    _, labels = km.index.search(np.ascontiguousarray(a_docs, dtype=np.float32), 1)
+    labels = labels[:, 0]
+    rng = np.random.default_rng(seed)
+    return np.concatenate([rng.permutation(np.flatnonzero(labels == c))
+                           for c in rng.permutation(np.unique(labels))])
+
+
 def get_order(policy, dataset_name, old, a_docs, seed, cache_dir=CACHE_DIR):
     """The order for this dataset, old model, policy and seed, computed once and cached."""
     if policy == "random":
@@ -84,7 +103,8 @@ def get_order(policy, dataset_name, old, a_docs, seed, cache_dir=CACHE_DIR):
         order = np.load(path)
         if len(order) == len(a_docs):
             return order
-    order = stratified_order(a_docs, seed) if policy == "stratified" else coverage_order(a_docs, seed)
+    makers = {"stratified": stratified_order, "coverage": coverage_order, "clusters": cluster_order}
+    order = makers[policy](a_docs, seed)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.save(path, order)
     return order
