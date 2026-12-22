@@ -66,3 +66,19 @@ Not predicted:
 - Neighbour agreement is higher for the OpenAI pairs (0.52-0.61) than the MiniLM pairs (0.40-0.52).
 - Across all 12 pairs, no other mid-migration strategy is ever significantly better than dual_tail.
 - E2 cost on FiQA -> 3-large: rebuilding the mixed index takes 92-98 s per stage; growing the new index takes 3-19 s.
+
+## 2026-12-22: E3 and RQ2 results
+
+E3 (re-embedding order, 3 seeds, both migrations):
+- H3 rejected for dual_tail: coverage-first never significantly better than random; significantly worse on FiQA -> 3-large (-0.014 AUC).
+- Stratified vs random: no significant difference in any of 36 tests.
+- Coverage-first helps translation methods on the MiniLM migration, smaller corpora only:
+  mixed_calibrated +0.061 (SciFact->bge), +0.020 (NFCorpus->bge), +0.011 (NFCorpus->MPNet), all significant;
+  query adapter worse on FiQA->bge (-0.013, significant). Almost no effect on the OpenAI migration.
+- Coverage-first lowers average coverage (FiQA p=0.05: 0.484 vs 0.545 random) but raises worst-5% coverage
+  (FiQA p=0.4: 0.565 vs 0.475), as expected for farthest-first (k-center).
+
+RQ2 (mixed index, HNSW recall of exact top 10, ef=100, MiniLM):
+- H2 rejected. The minority group is harder to find: native 0.932 vs translated 0.981 at p=0.05;
+  native 0.991 vs translated 0.987 at p=0.8. Gone by ef=400; negligible for OpenAI models (0.997 vs 0.999).
+- E2 rerun reproduced all earlier numbers exactly.
