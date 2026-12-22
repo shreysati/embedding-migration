@@ -35,4 +35,34 @@ dual_tail_hybrid: no missing results at p = 0.05, and nDCG within 0.005 of exact
 - dual_tail top10_from_m within 0.05 of p at every stage
 - dual_tail_hybrid has no missing results in E2
 
-## 2026-12-21: embedded ada-002, 3-small and 3-large via OpenRouter, $3.17 total. Full-index nDCG@10 as above.
+## 2026-12-21: ada-002 migration, embedding and results
+
+Embedded SciFact, NFCorpus and FiQA with ada-002, text-embedding-3-small and
+text-embedding-3-large through OpenRouter. Total cost $3.17 (estimate was $3.62).
+
+Full-index nDCG@10 (exact search):
+- ada-002: SciFact 0.729, NFCorpus 0.371, FiQA 0.444
+- 3-small: SciFact 0.732, NFCorpus 0.384, FiQA 0.449
+- 3-large: SciFact 0.777, NFCorpus 0.421, FiQA 0.551
+
+Ran E1 (Procrustes only, 3 seeds), significance tests and E2 with --old-model ada002.
+
+Prediction outcomes (prediction committed before running):
+1. "dual_tail never more than 0.005 below stale": PARTLY FAILED.
+   - Holds when averaged over seeds (worst -0.004, SciFact -> 3-small).
+   - Fails for single runs: SciFact -> 3-small, seed 2, is 0.010-0.018 below stale from p = 0.2 on.
+   - Non-inferiority (95% CI above -0.005) confirmed at only 25 of 36 stages; 9 of the 11 misses are SciFact.
+   - Likely reason: 3-small barely beats ada-002 (+0.003 on SciFact) and they share 61% of each top 10,
+     so dual_tail merges two equally good rankings and some orders lose a little on 300 queries.
+2. "dual_tail top10_from_m within 0.05 of p": HELD at every stage.
+3. "dual_tail_hybrid has no missing results in E2": HELD. Plain dual_tail on HNSW failed at p = 0.05
+   again (-0.03 to -0.047 vs stale); the hybrid's worst was -0.002.
+
+Not predicted:
+- Query adapter beats stale on ada -> 3-large (up to +0.03 on NFCorpus, +0.017 on FiQA). It never did
+  from MiniLM, so the E0 "agreement ceiling" is not a hard limit.
+- Calibrated mixed index ties dual_tail on ada -> 3-large (FiQA differences <= 0.01, not significant),
+  and reaches p* = 0.4 on NFCorpus where dual_tail needs 0.8.
+- Neighbour agreement is higher for the OpenAI pairs (0.52-0.61) than the MiniLM pairs (0.40-0.52).
+- Across all 12 pairs, no other mid-migration strategy is ever significantly better than dual_tail.
+- E2 cost on FiQA -> 3-large: rebuilding the mixed index takes 92-98 s per stage; growing the new index takes 3-19 s.
