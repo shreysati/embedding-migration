@@ -151,3 +151,37 @@ Before running, I expect:
   |share gap| change by less than 0.02.
 - bge pairs: dual_calibrated has the lowest AUC of the five calibrated methods (everything
   except dual_rrf) under every order.
+
+## 2026-12-22: E4 results
+Both migrations, 3 orders, 3 seeds. dual_tail with the random order matches E3 exactly
+(144 rows per migration, max difference 0). AUC = area under nDCG@10-vs-p, per query,
+minus dual_tail's.
+
+Prediction outcomes:
+1. "Random order: dual_refz, dual_tail_ref and dual_tail_unpaired within 0.005 AUC of dual_tail
+   on at least 10 of 12 pairs": PARTLY FAILED.
+   - dual_tail_unpaired 12 of 12, dual_tail_ref 10 of 12, dual_refz only 9 of 12.
+   - dual_refz misses are all SciFact: ->bge -0.0056, ->3-small -0.0054, ->3-large -0.0085.
+2. Clusters order: HELD, all parts.
+   - dual_tail_unpaired's mean |share gap| goes 0.006 -> 0.021 (MiniLM) and 0.005 -> 0.032 (ada).
+   - It is significantly below dual_tail on 12 of 12 pairs (-0.006 to -0.031 AUC, worst on FiQA).
+   - dual_tail's and dual_refz's mean |share gap| change by 0.006 at most.
+3. "bge pairs: dual_calibrated lowest under every order": PARTLY FAILED. True for random and
+   coverage-first (6 of 6), but under clusters only on FiQA. On NFCorpus and SciFact
+   dual_tail_unpaired is lower.
+
+What it says:
+- With a random order you don't need paired docs: dual_tail_unpaired is within 0.0024 of
+  dual_tail on every pair. The pairs matter once the order is not random.
+- Under clusters, dual_tail_unpaired drops well below the old index (FiQA ada->3-small: about
+  0.045 below stale at p = 0.4, mean of 3 seeds). dual_tail stays within 0.003 of stale or above it.
+- Kept vs bought: dual_tail beats dual_refz in 32 of 36 comparisons, but by little (mean
+  0.001-0.004 per order) and only 3 are significant. Treat them as about equal.
+- Nothing is significantly better than dual_tail in any of the 180 tests.
+- Under coverage-first, dual_tail_unpaired has its biggest share gap (0.050 / 0.079) but is only
+  significantly worse on 1 of 12 pairs, so a share gap doesn't always cost nDCG.
+
+Limits:
+- "Free" means no extra embedding calls. dual_tail still has to keep the old vectors of every
+  migrated doc; dual_refz only keeps R's.
+- dual_tail_unpaired is not PoTAS (no adapter, no training), so this says nothing about PoTAS itself.
