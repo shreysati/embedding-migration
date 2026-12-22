@@ -34,3 +34,5 @@ dual_tail_hybrid: no missing results at p = 0.05, and nDCG within 0.005 of exact
 - dual_tail never more than 0.005 below stale at any p (E1, exact search)
 - dual_tail top10_from_m within 0.05 of p at every stage
 - dual_tail_hybrid has no missing results in E2
+
+## 2026-12-21: embedded ada-002, 3-small and 3-large via OpenRouter, $3.17 total. Full-index nDCG@10 as above.
