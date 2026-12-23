@@ -9,8 +9,9 @@ What gets measured (following the paper):
 - ARR = recall@10 with the adapter / recall@10 of the new model searching its own HNSW index
 
 Our additions:
-- a "stale" row: old model queries on the old index, i.e. not upgrading at all. A perfect
-  adapter turns the new query into the old model's query, so this is roughly its ceiling.
+- a "stale" row: old model queries on the old index, i.e. not upgrading at all. An adapter that
+  copied the old model's queries perfectly would score exactly this. One that keeps something
+  the new query knows can do better (in E1 that happens for ada-002 to 3-large)
 - MRR as 1/rank of the true nearest neighbour within the top 10. The paper reports MRR but
   doesn't say how it's computed, so treat that column as our version of it.
 - cos_to_old_query: how close each mapped query is to the old model's own encoding of it,

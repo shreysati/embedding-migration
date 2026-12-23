@@ -11,8 +11,13 @@ gives the migrated set M at stage p, so later stages always contain earlier ones
                 finding them needs only the old vectors, no trained model (unlike FastFill)
     clusters    (E4) whole k-means clusters one after another, so early on M is a few
                 topics and U is everything else: the opposite of stratified
+    demand      (E5) the docs past queries used go first. Needs a query log: we use the
+                datasets' train and dev queries, never the test ones, and never their labels
+    oracle      (E5) demand, but cheating: the log is the test queries. Only there to show how
+                much better a perfect log could do
 
-Orders only depend on the old vectors, so they're cached per dataset and old model.
+Orders only depend on the old vectors (and for demand, on the old model's vectors of the
+logged queries), so they're cached per dataset and old model.
 """
 
 from pathlib import Path
@@ -92,6 +97,24 @@ def cluster_order(a_docs, seed=0, n_clusters=10):
     rng = np.random.default_rng(seed)
     return np.concatenate([rng.permutation(np.flatnonzero(labels == c))
                            for c in rng.permutation(np.unique(labels))])
+
+
+def demand_order(a_docs, log_q, seed=0, k=100, block=1000):
+    """Docs the old model returned for past queries go first, ranked by how often and how high.
+
+    A doc gets 1 / log2(rank + 1) for every logged query that has it in its top k, the same
+    discount nDCG uses. Ties, and docs no query ever returned, are in random order.
+    """
+    n = len(a_docs)
+    k = min(k, n)
+    index = faiss.IndexFlatIP(a_docs.shape[1])
+    index.add(np.ascontiguousarray(a_docs, dtype=np.float32))
+    gain = 1.0 / np.log2(np.arange(k) + 2)
+    score = np.zeros(n)
+    for lo in range(0, len(log_q), block):
+        _, i = index.search(np.ascontiguousarray(log_q[lo:lo + block], dtype=np.float32), k)
+        np.add.at(score, i.ravel(), np.tile(gain, len(i)))
+    return np.lexsort((np.random.default_rng(seed).random(n), -score))
 
 
 def get_order(policy, dataset_name, old, a_docs, seed, cache_dir=CACHE_DIR):

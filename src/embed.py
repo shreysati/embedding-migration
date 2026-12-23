@@ -3,6 +3,7 @@
 For each dataset/model pair, cache/<dataset>/<model>/ ends up with:
     docs.npy, docs_ids.json         doc vectors (float32) and the id of each row
     queries.npy, queries_ids.json   same thing for the test queries
+    log.npy, log_ids.json           same thing for the train/dev queries (only the old model needs these)
     info.json                       model name, settings, how long it took
 
 While a run is going, every 5,000 texts get saved to docs_parts/ (or queries_parts/).
@@ -122,17 +123,19 @@ def _encode_in_chunks(model, texts, ids, prefix, batch_size, parts_dir, chunk_si
 
 
 def get_embeddings(dataset, model_key, kind, model=None, cache_dir=CACHE_DIR, batch_size=64):
-    """Get (vectors, ids) for a dataset's docs or test queries.
+    """Get (vectors, ids) for a dataset's docs, test queries or logged queries.
 
-    kind is "docs" or "queries". Uses the cache if it's there, otherwise
+    kind is "docs", "queries" or "log". Uses the cache if it's there, otherwise
     encodes with `model` (loads it if you don't pass one) and saves.
     """
     if kind == "docs":
         ids, texts, prefix = dataset.doc_ids, dataset.doc_texts, ""
     elif kind == "queries":
         ids, texts, prefix = dataset.query_ids, dataset.query_texts, MODELS[model_key]["query_prefix"]
+    elif kind == "log":
+        ids, texts, prefix = dataset.log_ids, dataset.log_texts, MODELS[model_key]["query_prefix"]
     else:
-        raise ValueError("kind must be 'docs' or 'queries'")
+        raise ValueError("kind must be 'docs', 'queries' or 'log'")
 
     folder, vec_path, ids_path = _paths(dataset.name, model_key, kind, cache_dir)
 
@@ -174,7 +177,7 @@ def get_embeddings(dataset, model_key, kind, model=None, cache_dir=CACHE_DIR, ba
         f"{kind}_count": len(ids),
         f"{kind}_made": time.strftime("%Y-%m-%d"),
         f"{kind}_seconds": round(seconds, 1),
-        f"{kind}_query_prefix": prefix if kind == "queries" else None,
+        f"{kind}_query_prefix": prefix if kind != "docs" else None,
     })
     info_path.write_text(json.dumps(info, indent=2))
     return vecs, list(ids)

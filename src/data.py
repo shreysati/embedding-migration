@@ -7,7 +7,7 @@ and qrels/test.tsv (which docs are relevant to which query).
 import csv
 import json
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
@@ -24,6 +24,8 @@ class Dataset:
     query_ids: list      # only test queries that have labels
     query_texts: list
     qrels: dict          # {query_id: {doc_id: relevance}}
+    log_ids: list = field(default_factory=list)      # the other queries (train and dev), used as a
+    log_texts: list = field(default_factory=list)    # stand-in query log. Their labels are never read
 
 
 def download_beir(name, data_dir=DATA_DIR):
@@ -79,4 +81,10 @@ def load_beir(name, split="test", data_dir=DATA_DIR):
     query_ids = sorted(qid for qid in qrels if qid in all_queries)
     query_texts = [all_queries[qid] for qid in query_ids]
 
-    return Dataset(name, doc_ids, doc_texts, query_ids, query_texts, qrels)
+    # everything else is our query log, minus any query worded exactly like a test query
+    test_texts = {" ".join(t.lower().split()) for t in query_texts}
+    log_ids = sorted(qid for qid, t in all_queries.items()
+                     if qid not in qrels and " ".join(t.lower().split()) not in test_texts)
+    log_texts = [all_queries[qid] for qid in log_ids]
+
+    return Dataset(name, doc_ids, doc_texts, query_ids, query_texts, qrels, log_ids, log_texts)

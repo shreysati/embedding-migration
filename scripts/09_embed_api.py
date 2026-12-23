@@ -3,6 +3,7 @@
     set OPENROUTER_API_KEY=sk-or-...
     uv run python scripts/09_embed_api.py                 # dry run: prices and cost estimate only
     uv run python scripts/09_embed_api.py --go            # embed, stopping at --max-dollars
+    uv run python scripts/09_embed_api.py --models ada002 --kinds log --go   # train/dev queries, for E5
 
 The dry run asks OpenRouter which of the models it has and what they cost, estimates the
 tokens (characters / 4) and prints the bill before anything is sent. With --go, spending is
@@ -17,20 +18,19 @@ At the end it prints each model's nDCG@10 with every doc in the index, as a sani
 import argparse
 
 import _path  # noqa: F401
-from src.config import DATASETS, MODELS
+from src.config import API_MODELS, DATASETS, MODELS
 from src.data import load_beir
 from src.embed import get_embeddings, is_cached
 from src.metrics import evaluate
 from src.migration import search, to_run
 from src.openrouter import BudgetExceeded, OpenRouterModel, estimate_tokens, list_models
 
-API_MODELS = [k for k, v in MODELS.items() if v.get("api")]
-
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--models", nargs="+", default=API_MODELS, choices=API_MODELS)
     p.add_argument("--datasets", nargs="+", default=list(DATASETS))
+    p.add_argument("--kinds", nargs="+", default=["docs", "queries"], choices=["docs", "queries", "log"])
     p.add_argument("--max-dollars", type=float, default=6.0)
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--go", action="store_true", help="actually call the API (default is a dry run)")
@@ -48,9 +48,8 @@ def main():
             continue
         tokens = 0
         for ds in datasets.values():
-            for kind, texts in (("docs", ds.doc_texts), ("queries", ds.query_texts)):
-                if not is_cached(ds.name, key, kind):
-                    tokens += estimate_tokens(texts)
+            texts = {"docs": ds.doc_texts, "queries": ds.query_texts, "log": ds.log_texts}
+            tokens += sum(estimate_tokens(texts[kind]) for kind in args.kinds if not is_cached(ds.name, key, kind))
         cost = tokens * prices[model_id] / 1e6
         total += cost
         plan.append(key)
@@ -68,7 +67,7 @@ def main():
         for key in plan:
             model = OpenRouterModel(MODELS[key]["name"], prices[MODELS[key]["name"]], budget)
             for ds in datasets.values():
-                for kind in ("docs", "queries"):
+                for kind in args.kinds:
                     if is_cached(ds.name, key, kind):
                         continue
                     print(f"\n{key} {ds.name} {kind}")

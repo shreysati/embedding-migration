@@ -74,6 +74,17 @@ def test_load_keeps_only_labelled_queries_and_joins_title(fake):
     assert ds.qrels["q0"] == {"d0": 1}
 
 
+def test_query_log_never_contains_test_queries(tmp_path):
+    folder = make_fake_beir(tmp_path / "data")
+    with open(folder / "scifact" / "queries.jsonl", "a") as f:
+        f.write(json.dumps({"_id": "copycat", "text": "Title4  word4"}) + "\n")    # test query q4, retyped
+    ds = load_beir("scifact", data_dir=folder)
+    assert len(ds.log_ids) == 31 and not set(ds.log_ids) & set(ds.query_ids)       # 30 odd ones and q_unlabelled
+    assert "copycat" not in ds.log_ids and ds.log_texts[ds.log_ids.index("q1")] == "title1 word1"
+    vecs, ids = get_embeddings(ds, "minilm", "log", model=FakeModel(), cache_dir=tmp_path / "cache")
+    assert vecs.shape == (31, 384) and ids == ds.log_ids
+
+
 def test_embeddings_are_cached_and_unit_length(fake):
     ds, cache = fake
     model = FakeModel()

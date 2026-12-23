@@ -13,11 +13,15 @@ BEIR_URL = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{
 
 DATASETS = ["scifact", "nfcorpus", "fiqa"]
 
+# the scale test. Not in DATASETS, so scripts only touch it when asked with --datasets quora
+BIG_DATASETS = ["quora"]
+
 # sizes of the test splits, used to spot a broken download
 EXPECTED_SIZES = {
     "scifact": {"docs": 5183, "test_queries": 300},
     "nfcorpus": {"docs": 3633, "test_queries": 323},
     "fiqa": {"docs": 57638, "test_queries": 648},
+    "quora": {"docs": 522931, "test_queries": 10000},
 }
 
 # Two migrations. Local models: minilm is the old model (A), mpnet and bge are the two
@@ -66,6 +70,9 @@ MODELS = {
     },
 }
 
+LOCAL_MODELS = [k for k, v in MODELS.items() if not v.get("api")]
+API_MODELS = [k for k, v in MODELS.items() if v.get("api")]
+
 # which new models go with which old model
 MIGRATIONS = {"minilm": ["mpnet", "bge"], "ada002": ["te3small", "te3large"]}
 
@@ -82,6 +89,7 @@ def figures_dir(old="minilm"):
 # minilm and mpnet come from the MTEB results repo (github.com/embeddings-benchmark/results,
 # results/sentence-transformers__<model>/<revision>/<Task>.json, mteb 1.12.75).
 # bge comes from the MTEB numbers on its model card.
+# The OpenAI ones come from the MTEB leaderboard's EXTERNAL_MODEL_RESULTS.json (ndcg_at_10).
 PUBLISHED_NDCG10 = {
     ("minilm", "scifact"): 64.51,
     ("minilm", "nfcorpus"): 31.59,
@@ -92,4 +100,13 @@ PUBLISHED_NDCG10 = {
     ("bge", "scifact"): 71.3,
     ("bge", "nfcorpus"): 34.3,
     ("bge", "fiqa"): 40.3,
+    ("ada002", "scifact"): 72.75,
+    ("ada002", "nfcorpus"): 36.97,
+    ("ada002", "fiqa"): 44.41,
+    ("te3small", "scifact"): 73.37,
+    ("te3small", "nfcorpus"): 38.33,
+    ("te3small", "fiqa"): 44.91,
+    ("te3large", "scifact"): 77.77,
+    ("te3large", "nfcorpus"): 42.07,
+    ("te3large", "fiqa"): 55.0,
 }
