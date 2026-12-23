@@ -1,0 +1,10 @@
+setup,p,bytes_per_doc
+old index only,0.0,1808.2011520177662
+new index only,1.0,1808.2011520177662
+"new index, old vectors as PQ48 to re-rank with",1.0,1863.0233179499637
+"both indexes, old vectors kept",0.0,1808.2011520177662
+"both indexes, migrated ones as PQ48",0.0,1863.0233179499637
+"both indexes, old vectors kept",0.5,2712.3017280266495
+"both indexes, migrated ones as PQ48",0.5,1999.1238939588468
+"both indexes, old vectors kept",1.0,3616.4023040355323
+"both indexes, migrated ones as PQ48",1.0,2135.22446996773
