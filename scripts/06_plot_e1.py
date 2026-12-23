@@ -27,8 +27,8 @@ from src.config import MIGRATIONS, MODELS, figures_dir, results_dir  # noqa: E40
 DATASETS = [("scifact", "SciFact"), ("nfcorpus", "NFCorpus"), ("fiqa", "FiQA")]
 ADAPTED = ("query_adapter", "mixed", "mixed_calibrated")   # these have one row per adapter
 
-# (strategy, label, colour, marker, line style). The tail-calibrated dual index is ours, so it
-# gets the strong colour; the other strategies are muted.
+# (strategy, label, colour, marker, line style). The tail-calibrated dual index is the one to look
+# at, so it gets the strong colour; the other strategies are muted.
 STYLE = {
     "stale": ("stale (old model only)", "#8A8A8A", "s", ":"),
     "dual_rrf": ("two indexes + RRF", "#4C72B0", "^", "--"),
@@ -36,7 +36,7 @@ STYLE = {
     "mixed": ("mixed index", "#A99BCB", "v", (0, (5, 1, 1, 1))),
     "mixed_calibrated": ("mixed index, calibrated", "#5B3C88", "v", "-"),
     "dual_calibrated": ("two indexes, mean/spread calibrated", "#DD8452", "P", "--"),
-    "dual_tail": ("two indexes, tail calibrated (ours)", "#C44E52", "o", "-"),
+    "dual_tail": ("two indexes, tail calibrated", "#C44E52", "o", "-"),
 }
 QUALITY = ["stale", "dual_rrf", "query_adapter", "mixed_calibrated", "dual_calibrated", "dual_tail"]
 BIAS = ["dual_rrf", "mixed", "mixed_calibrated", "dual_calibrated", "dual_tail"]

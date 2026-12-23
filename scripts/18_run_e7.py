@@ -3,6 +3,7 @@
     uv run python scripts/18_run_e7.py                          # MiniLM migration
     uv run python scripts/18_run_e7.py --old-model ada002      # OpenAI migration
     uv run python scripts/18_run_e7.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
+    uv run python scripts/18_run_e7.py --tune-only              # just the last table, takes a few minutes
 
 E5 gave the old model 30% of the score everywhere. That helped when the two models were close and
 hurt when the new one was much better. So here the weight is picked on past queries with known
@@ -27,10 +28,13 @@ What it reports:
   ends       everything re-embedded: tuned weight against the full rebuild, query by query
   curves     the whole recipe against dual_tail and RRF under a random order: p* (from where it stays
              at 95% of the full rebuild) and the area under nDCG@10-vs-p
-  tune_size  how many labelled queries are enough: 200 random draws of 25 to 800 of them
+  tune_size  how many labelled queries are enough: 1,000 random draws of 25 to 800 of them, for two
+             ways of picking: "best" takes the weight that did best on them (steps 1 to 4 use this
+             one), "cautious" the smallest weight that isn't clearly worse than that
 
-Writes e7_chosen.csv, e7_runs.csv, e7_ends.csv, e7_tests.csv, e7_tune_size.csv and
-e7_per_query.csv.gz (with --tag quora: e7_quora_...).
+Writes e7_chosen.csv, e7_runs.csv, e7_ends.csv, e7_tests.csv, e7_tune_size.csv, e7_per_query.csv.gz
+and e7_weight_scores.csv.gz, which has every query's score at every weight, so another way of picking
+can be tried without running this again (with --tag quora: e7_quora_...).
 """
 
 import argparse
@@ -52,6 +56,7 @@ P_VALUES = [0.0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]
 TUNE_AT = 0.2
 WEIGHTS = [round(0.1 * i, 1) for i in range(11)]
 TUNE_SIZES = [25, 50, 100, 200, 400, 800]
+DRAWS = 1000
 K = 100
 
 _trapz = getattr(np, "trapezoid", None) or np.trapz   # renamed in numpy 2.0
@@ -84,6 +89,54 @@ def answers_in(qrels, qids, docs):
     return {q: r for q, r in left.items() if r}
 
 
+def best_weight(scores):
+    """Column with the highest mean nDCG@10. Ties go to the smaller weight."""
+    return int(scores.mean(axis=0).argmax())
+
+
+def cautious_weight(scores):
+    """The smallest weight that's within one standard error of the best one.
+
+    That's the one-standard-error rule from cross-validation, on the paired differences. With few
+    queries it often says 0, the new model alone, which can't lose anything.
+    """
+    best = best_weight(scores)
+    for j in range(best):
+        d = scores[:, best] - scores[:, j]
+        if d.mean() <= d.std(ddof=1) / np.sqrt(len(d)):
+            return j
+    return best
+
+
+RULES = {"best": best_weight, "cautious": cautious_weight}
+
+
+def draw_sizes(scores, test):
+    """What each rule loses or gains on the test set when it only sees some of the labelled queries."""
+    rng, by_weight = np.random.default_rng(0), test.mean(axis=0) - test[:, 0].mean()
+    rows = []
+    for size in [s for s in TUNE_SIZES if s < len(scores)] + [len(scores)]:
+        some = [scores[rng.choice(len(scores), size, replace=False)] for _ in range(DRAWS if size < len(scores) else 1)]
+        for rule, pick in RULES.items():
+            js = np.array([pick(s) for s in some])
+            gain = by_weight[js]
+            rows.append({"n_labelled": size, "all": size == len(scores), "rule": rule,
+                         "mean_weight": np.mean([WEIGHTS[j] for j in js]), "mean_change": gain.mean(),
+                         "worst_change": gain.min(), "share_worse": (gain < -0.005).mean()})
+    return rows
+
+
+def print_sizes(sizes):
+    print("\nhow many labelled past queries? change from the full rebuild (share of draws that lose over 0.005)")
+    cell = [f"{a:+.4f} ({b:.0%})" for a, b in zip(sizes.mean_change, sizes.share_worse)]
+    size = ["all" if a else str(b) for a, b in zip(sizes["all"], sizes.n_labelled)]
+    t = sizes.assign(cell=cell, size=size)
+    for rule in RULES:
+        wide = t[t.rule == rule].pivot(index=["dataset", "new_model"], columns="size", values="cell")
+        print(f"\n{rule} weight")
+        print(wide[[c for c in [*map(str, TUNE_SIZES), "all"] if c in wide]].to_string(na_rep=""))
+
+
 def first_sustained(ps, ok):
     """Smallest p from which ok holds for every later stage too, or nan."""
     stays = np.flip(np.logical_and.accumulate(np.flip(np.asarray(ok))))
@@ -99,13 +152,14 @@ def main():
     p.add_argument("--ps", nargs="+", type=float, default=P_VALUES)
     p.add_argument("--max-queries", type=int, default=0, help="use a fixed random sample of the test queries")
     p.add_argument("--tag", default="", help="put this in the file names, so other results aren't overwritten")
+    p.add_argument("--tune-only", action="store_true", help="only redo the last table, how many labels are enough")
     args = p.parse_args()
 
     old, name_ = args.old_model, f"e7_{args.tag}_" if args.tag else "e7_"
     out = results_dir(old)
     out.mkdir(parents=True, exist_ok=True)
     ps = sorted(set(args.ps) | {0.0, 1.0})
-    chosen, rows, per_query, ends, sizes = [], [], [], [], []
+    chosen, rows, per_query, ends, sizes, weight_scores = [], [], [], [], [], []
     for name in args.datasets:
         ds = load_beir(name)
         a_docs, a_q = load_vectors(ds, old, "docs"), load_vectors(ds, old, "queries")
@@ -116,7 +170,8 @@ def main():
         a_q, qids = a_q[keep], [ds.query_ids[i] for i in keep]
         qrels = {q: ds.qrels[q] for q in qids}
         n, log_row = len(ds.doc_ids), {q: i for i, q in enumerate(ds.log_ids)}
-        orders = {("random", s): get_order("random", name, old, a_docs, s) for s in range(args.seeds)}
+        random_seeds = range(0 if args.tune_only else args.seeds)
+        orders = {("random", s): get_order("random", name, old, a_docs, s) for s in random_seeds}
         orders["demand", 0] = demand_order(a_docs, a_log, 0)
 
         for new in args.new_models or MIGRATIONS[old]:
@@ -134,14 +189,14 @@ def main():
                 left = answers_in(labels, ds.log_ids, {ds.doc_ids[j] for j in docs})
                 ids = sorted(left)
                 at = [log_row[q] for q in ids]
-                return ndcg_by_weight(a_docs, a_log[at], b_docs, b_log[at], docs, ds.doc_ids, ids, left)
+                return ids, ndcg_by_weight(a_docs, a_log[at], b_docs, b_log[at], docs, ds.doc_ids, ids, left)
 
             # test set at p = 1, every weight. Only used to score the choice, never to make it
             test = ndcg_by_weight(a_docs, a_q, b_docs, b_q, np.arange(n), ds.doc_ids, qids, qrels)
             pick = {}
             for (policy, seed), order in orders.items():
-                scores = tune(np.sort(migrated_ids(order, TUNE_AT)))
-                j = int(scores.mean(axis=0).argmax())           # ties go to the smaller weight
+                asked, scores = tune(np.sort(migrated_ids(order, TUNE_AT)))
+                j = best_weight(scores)
                 pick[policy, seed] = WEIGHTS[j]
                 chosen.append({"dataset": name, "new_model": new, "order": policy, "seed": seed, "weight": WEIGHTS[j],
                                "n_tune": len(scores), "best_on_test": WEIGHTS[int(test.mean(axis=0).argmax())],
@@ -154,16 +209,12 @@ def main():
                 ends.append({"dataset": name, "new_model": new, "weight": WEIGHTS[j], "full_rebuild": y.mean(),
                              "tuned": x.mean(), "mean_diff": (x - y).mean(), "ci_low": lo, "ci_high": hi,
                              "p_value": randomization_test(x, y)})
-                rng = np.random.default_rng(0)
-                for size in [s for s in TUNE_SIZES if s < len(scores)] + [len(scores)]:
-                    draws = 200 if size < len(scores) else 1
-                    gain = np.array([test[:, scores[rng.choice(len(scores), size, replace=False)].mean(axis=0).argmax()]
-                                     .mean() - y.mean() for _ in range(draws)])
-                    sizes.append({"dataset": name, "new_model": new, "n_labelled": size, "all": size == len(scores),
-                                  "mean_change": gain.mean(), "worst_change": gain.min(),
-                                  "share_worse": (gain < -0.005).mean()})
+                sizes += [{"dataset": name, "new_model": new, **r} for r in draw_sizes(scores, test)]
+                for kind, names, table in (("past", asked, scores), ("test", qids, test)):
+                    weight_scores.append(pd.DataFrame(table, columns=[f"w{w}" for w in WEIGHTS]).assign(
+                        dataset=name, new_model=new, queries=kind, query_id=names))
 
-            for (policy, seed), order in orders.items():
+            for (policy, seed), order in [] if args.tune_only else orders.items():
                 for frac in ps:
                     m = migrated_ids(order, frac)
                     lists = search_lists(a_docs, a_q, b_docs, b_q, m, np.setdiff1d(np.arange(n), m), K)
@@ -181,7 +232,16 @@ def main():
                   f"{last['best_on_test']}), nDCG@10 old {last['stale']:.3f}, rebuild {last['full_rebuild']:.3f}, "
                   f"tuned {last['tuned']:.3f}, fixed 0.3 {last['fixed_0.3']:.3f}", flush=True)
 
-    chosen, runs, ends, sizes = pd.DataFrame(chosen), pd.DataFrame(rows), pd.DataFrame(ends), pd.DataFrame(sizes)
+    pd.set_option("display.width", 200)
+    sizes = pd.DataFrame(sizes)
+    sizes.to_csv(out / f"{name_}tune_size.csv", index=False)
+    pd.concat(weight_scores).to_csv(out / f"{name_}weight_scores.csv.gz", index=False)
+    if args.tune_only:
+        print_sizes(sizes)
+        print(f"\nSaved {name_}tune_size.csv and {name_}weight_scores.csv.gz in {out}")
+        return
+
+    chosen, runs, ends = pd.DataFrame(chosen), pd.DataFrame(rows), pd.DataFrame(ends)
     ends["p_holm"] = holm(ends.p_value)
     ends["significant"] = ends.p_holm < 0.05
     keys = ["dataset", "new_model"]
@@ -209,12 +269,10 @@ def main():
     tests, table = pd.DataFrame(tests), pd.DataFrame(table)
     tests["p_holm"] = holm(tests.p_value)
     tests["significant"] = tests.p_holm < 0.05
-    for df, stem in ((chosen, "chosen"), (runs, "runs"), (ends, "ends"), (tests, "tests"), (table, "curves"),
-                     (sizes, "tune_size")):
+    for df, stem in ((chosen, "chosen"), (runs, "runs"), (ends, "ends"), (tests, "tests"), (table, "curves")):
         df.to_csv(out / f"{name_}{stem}.csv", index=False)
     pq.to_csv(out / f"{name_}per_query.csv.gz", index=False)
 
-    pd.set_option("display.width", 200)
     print("\neverything re-embedded: tuned weight against the full rebuild (* = Holm p < 0.05)")
     show = ends.assign(diff=[f"{a:+.4f}{'*' if s else ' '} [{lo:+.4f}, {hi:+.4f}]" for a, s, lo, hi in
                              zip(ends.mean_diff, ends.significant, ends.ci_low, ends.ci_high)])
@@ -227,11 +285,7 @@ def main():
     print("\narea under nDCG@10-vs-p, per query (* = Holm p < 0.05)")
     cell = [f"{a:+.4f}{'*' if s else ' '}" for a, s in zip(tests.auc_diff, tests.significant)]
     print(tests.assign(cell=cell).pivot(index=keys, columns="comparison", values="cell").to_string())
-    print("\nhow many labelled past queries? change from the full rebuild (share of draws that lose over 0.005)")
-    cell = [f"{a:+.4f} ({b:.0%})" for a, b in zip(sizes.mean_change, sizes.share_worse)]
-    size = ["all" if a else str(b) for a, b in zip(sizes["all"], sizes.n_labelled)]
-    t = sizes.assign(cell=cell, size=size).pivot(index=keys, columns="size", values="cell")
-    print(t[[c for c in [*map(str, TUNE_SIZES), "all"] if c in t]].to_string(na_rep=""))
+    print_sizes(sizes)
     print(f"\nSaved {name_}*.csv in {out}")
 
 

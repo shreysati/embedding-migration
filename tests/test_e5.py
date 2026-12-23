@@ -62,6 +62,20 @@ def test_rrf_always_takes_half_the_top_10_from_each_side(p):
     assert (np.isin(rows[:, :10], m).sum(axis=1) == 5).all()
 
 
+def test_who_wins_rrfs_ties():
+    *_, ids, qids, qrels, m, u, lists = setup(toy, 0.3)
+    old, new, tied = rrf(lists, first="old"), rrf(lists, first="new"), rrf(lists)
+    assert np.isin(old[1][:, 0], u).all() and np.isin(new[1][:, 0], m).all()
+    assert (tied[0][:, 0] == tied[0][:, 1]).all() and (np.diff(old[0], axis=1) < 0).all()
+    # the same 10 docs every time, only their order changes
+    assert (np.sort(old[1][:, :10]) == np.sort(new[1][:, :10])).all()
+    # and the nudge is big enough to survive the evaluation: spelling out the order gives the same scores
+    for s, r in (old, new):
+        spelled_out = {q: {ids[d]: 100.0 - j for j, d in enumerate(row)} for q, row in zip(qids, r)}
+        got, want = (evaluate(run, qrels)["per_query_ndcg"] for run in (to_run(s, r, ids, qids), spelled_out))
+        assert got == want
+
+
 def test_weight_zero_is_dual_tail_and_the_full_rebuild():
     a, aq, b, bq, ids, qids, _, m, u, lists = setup(skewed_toy, 0.3)
     got, want = fused(lists, *scorers(a, aq, b, bq), weight=0.0), tail(lists)

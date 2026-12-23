@@ -53,6 +53,7 @@ from .migration import RRF_K, search
 
 OLD_WEIGHT = 0.3
 MISSING = -1e30
+TIE = 1e-6          # much smaller than the gap between two neighbouring ranks in RRF
 
 
 @dataclass
@@ -127,18 +128,23 @@ def tail(lists, k=100):
     return merge_lists([(on_line(*line, s), r), lists.m_new], k)
 
 
-def rrf(lists, k=100):
+def rrf(lists, k=100, first=None):
     """Reciprocal rank fusion of the unmigrated docs' list and the migrated docs' list.
 
     No doc is in both lists, so the r-th doc of each gets the same 1 / (60 + r) and the merged
     list just alternates between them: half the top 10 comes from each side, whatever p is.
+
+    It also means the r-th docs are tied, and RRF doesn't say which one goes first. With
+    first=None they stay tied and the evaluation goes by doc id, which is as good as random.
+    first="old" always starts with the unmigrated docs' list, first="new" with the migrated ones'.
     """
     done = only_list(lists)
     if done is not None:
         return done
     parts = []
-    for s, r in (lists.u_old, lists.m_new):
-        parts.append((np.where(r >= 0, 1.0 / (RRF_K + 1 + np.arange(s.shape[1])), MISSING), r))
+    for side, (s, r) in (("old", lists.u_old), ("new", lists.m_new)):
+        score = 1.0 / (RRF_K + 1 + np.arange(s.shape[1])) + (TIE if side == first else 0.0)
+        parts.append((np.where(r >= 0, score, MISSING), r))
     return merge_lists(parts, k)
 
 

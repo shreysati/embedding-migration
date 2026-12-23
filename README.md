@@ -5,8 +5,8 @@ How do you keep vector search good while the documents are still being re-embedd
 When a vector database switches embedding models, every document has to be re-embedded and the
 index rebuilt. On a big collection that takes days. Until it's done, some documents have new
 vectors, the rest only have old ones, and scores from the two models can't be compared. This
-project measures what to do in the meantime, on 12 migrations: three BEIR datasets, two old
-models and two upgrades for each.
+project measures what to do in the meantime, on 13 migrations: three BEIR datasets with two old
+models and two upgrades each, and Quora with 523,000 documents.
 
 Course project for CSC2508.
 
@@ -17,13 +17,14 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 
 ## What I found
 
-- **Reciprocal rank fusion is usually worse than not migrating at all.** Keeping an old and a new
-  index and merging them with RRF is a common default. It scored below the old index alone at 65 of
-  the 72 mid-migration stages, by up to 0.17 nDCG@10. The reason is simple: no document is in both
-  lists, so RRF just alternates between them, and half of every top 10 comes from the migrated
-  documents even when they're 5% of the corpus.
+- **Reciprocal rank fusion is the wrong way to merge the two indexes.** Keeping an old and a new
+  index and merging them with RRF is a common default. But no document is in both lists, so RRF just
+  alternates between them, and half of every top 10 comes from the migrated documents even when
+  they're 5% of the corpus. It scored below the old index alone at 65 of the 72 mid-migration
+  stages. How far below depends on which list wins ties, see [E1](#e1-serving-strategies-exact-search).
 - **Merging by calibrated scores puts you on a straight line.** With 40% of the documents
-  re-embedded you get about 40% of the upgrade's gain. All 72 stages are within 0.01 of the line.
+  re-embedded you get about 40% of the upgrade's gain. All 72 stages are within 0.01 of the line,
+  and so are the 6 on Quora.
 - **If documents are migrated topic by topic, the calibration needs documents that both models
   have scored.** The migrated ones are exactly that, as long as the old index is kept whole.
   Calibrating without them was significantly worse on 12 of 12 pairs.
@@ -35,8 +36,16 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 - **The old vectors are still worth something when the upgrade is small.** Scoring documents with
   both models beats the finished migration on 7 of 7 pairs where the new model is up to 0.035
   better, and on 1 of 5 where it's better by more.
-- **They can shrink 16 times.** Once a document is migrated its old vector can become a small code
-  without losing quality, if the calibration is done in two steps.
+- **Put together, that's a recipe that never did worse than waiting.** Re-embed popular documents
+  first and keep the old index until 20% is done. Then merge by calibrated scores, and keep some of
+  the old model's score, with a weight chosen on past queries. From there it was above the old index
+  at all 52 stages of the 13 migrations. Where there was something to gain, it had 95% of the
+  rebuild's quality with 20 to 60% of the documents re-embedded.
+- **The old vectors can shrink 16 times.** Once a document is migrated its old vector can become a
+  small code without losing quality, if the calibration is done in two steps.
+- **The extra searches are cheap.** On Quora the calibrated merge takes 1.4 ms per query on one core
+  instead of 0.4 ms, or 0.5 ms with the searches side by side. Encoding the query with a second
+  model costs more than that.
 - **In one index that mixes real and translated vectors, the real ones are harder for HNSW to
   find** while there are few of them. I expected the opposite. It's almost all bge-small: with 5% of
   FiQA migrated, HNSW finds 81% of the real vectors it should and 93% of the translated ones. The
@@ -59,10 +68,11 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 | E4 | Where should the calibration data come from? | 11 | Done |
 | E5 | Can a half-finished migration beat the straight line? | 12 | Done |
 | E6 | Does a migration need twice the memory? | 13 | Done |
-| E7 | Can the old model's weight be chosen instead of fixed? | 18 | Code ready |
-| Cost | Latency and memory of each strategy | 14 | Memory done, latency to be rerun |
+| E7 | Can the old model's weight be chosen, and does the whole recipe work? | 18, 20 | Done |
+| Cost | Latency and memory of each strategy | 14 | Done |
 | RQ2 follow-up | Why does HNSW lose the native documents? | 15 | Done |
-| Scale | Quora (523k docs) and DBpedia (1M docs) | 12, 13, 14, 16, 18 | Code ready |
+| Scale | Does it hold with 523k documents (Quora)? | 12, 13, 14, 18 | Done |
+| RRF ties | How bad is RRF when ties go its way? | 19 | Code ready |
 
 `NOTES.md` is the lab notebook, with the predictions that were committed before running things.
 
@@ -103,6 +113,8 @@ uv run python scripts/14_cost.py                        # latency and memory
 uv run python scripts/15_mixed_index_diagnosis.py       # RQ2 follow-up
 uv run python scripts/02_embed.py --kinds log --models mpnet bge   # past queries again, for E7
 uv run python scripts/18_run_e7.py                      # E7
+uv run python scripts/19_rrf_ties.py                    # RRF with ties broken every way
+uv run python scripts/20_recipe.py                      # the whole recipe, from the saved scores
 
 # figures
 uv run python scripts/06_plot_e1.py
@@ -127,12 +139,12 @@ uv run python scripts/09_embed_api.py --kinds log --models ada002 te3small te3la
 uv run python scripts/05_run_e1.py --old-model ada002 --adapters procrustes
 ```
 
-`06`, `07`, `08`, `10` to `15` and `18` take `--old-model ada002` as well. Those results go to
+`06`, `07`, `08`, `10` to `15`, `18` and `19` take `--old-model ada002` as well. Those results go to
 `results/from_ada002/` and `figures/from_ada002/`. The key is read from the environment and never
 written to disk. An API model can change behind the same name, so the cached vectors (with their
 dates in `info.json`) are the record of what was measured.
 
-### The scale tests
+### The scale test
 
 ```bash
 uv run python scripts/01_download_data.py --datasets quora
@@ -141,13 +153,12 @@ uv run python scripts/02_embed.py --datasets quora --models minilm bge --kinds l
 uv run python scripts/12_run_e5.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
 uv run python scripts/13_run_e6.py --datasets quora --new-models bge --max-queries 2000 --tag quora
 uv run python scripts/18_run_e7.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
+uv run python scripts/19_rrf_ties.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
 uv run python scripts/14_cost.py --dataset quora --max-queries 1000
-
-uv run python scripts/16_dbpedia_1m.py                  # 1M docs, ada-002 -> 3-large, 19 GB of downloads
 ```
 
-`16_dbpedia_1m.py` uses OpenAI vectors that others already paid for and published on Hugging Face,
-so only its 400 queries have to be embedded (well under a cent).
+`16_dbpedia_1m.py` is there for anyone who wants to go to 1M documents. It uses OpenAI vectors that
+others already paid for and published on Hugging Face (19 GB). I haven't run it.
 
 ## The strategies
 
@@ -245,6 +256,12 @@ Mid-migration, no other strategy is significantly better than `dual_tail` in any
 Right: share of the top 10 that are migrated documents. An unbiased merge sits on the dashes, where
 that share equals p.*
 
+**RRF's ties.** RRF gives the *r*-th document of both lists the same score and doesn't say which one
+goes first. Here the evaluation breaks those ties by document id, which is as good as random. It
+matters: on SQuAD, my pilot dataset, RRF with 5% migrated loses 7% if the old index's document goes
+first, 20% with ties at random and 34% if the new one goes first. `19_rrf_ties.py` runs all three.
+RRF's best case, letting the bigger side go first, is the one to compare with.
+
 The calibrated strategies were designed on SciFact and FiQA. NFCorpus and the whole OpenAI
 migration were held out, with predictions committed beforehand (see `NOTES.md` for what held and
 what didn't).
@@ -307,11 +324,49 @@ significantly worse on FiQA to 3-large (−0.014). The popular-first order is si
 random on the two pairs with the biggest upgrade gain, FiQA to MPNet and FiQA to 3-large. There,
 95% of the rebuild's quality comes at *p* = 0.6 and 0.4 instead of 1.0 and 0.8.
 
-### E7: choosing the weight
+### E7: the whole recipe
 
 A fixed 30% is wrong for big upgrades, so E7 picks the weight on past queries with known answers
-(BEIR's train and dev labels), using only the documents migrated so far. It also runs the whole
-recipe: popular documents first, calibrated merging, then both models' scores with the chosen weight.
+(BEIR's train and dev labels), using only the 20% of the documents migrated so far. With everything
+re-embedded, the chosen weight does at least as well as the full rebuild on 11 of 13 pairs,
+significantly better on 4, and never significantly worse (−0.003 at the lowest). On the two biggest
+upgrades it picked 10%.
+
+![The whole recipe on four migrations](figures/paper_recipe.png)
+
+*nDCG@10 minus the old index. Teal: the recipe. Red: calibrated merging alone, with popular
+documents first (dotted) and in random order (solid).*
+
+The recipe:
+
+1. Re-embed the documents past queries used first.
+2. Until 20% is done, keep answering from the old index.
+3. At 20%, choose the old model's weight on past queries with known answers.
+4. From then on, merge both indexes by calibrated scores and score migrated documents with both models.
+
+From 20% on it's above the old index at all 52 stages, significantly at 35. The old index was more
+than 5% behind the rebuild on 8 pairs. There, the recipe gets to 95% of the rebuild's quality at
+*p* = 0.2 to 0.6. Its area under the curve is higher than calibrated merging in random order on all
+13 pairs, significantly on 8.
+
+Two things to know. Step 2 was added after seeing the results. E7 itself merged from the first
+document on, and on Quora that was significantly below the old index at 5% and 10% (−0.008). Popular
+documents are picked because the old model scores them high, so they're a skewed sample to calibrate
+on, and more of them end up in the top 10 than either model would put there. And choosing the weight
+takes enough labelled queries: with 50 of them, 42% of random draws pick a weight that costs over
+0.005 on FiQA to 3-large. With 800 it's 9%.
+
+### Quora: 523,000 documents
+
+MiniLM to bge-small again, with 2,000 of the test queries. The old index has 0.874 nDCG@10 and the
+rebuild 0.886, so there's little to gain, and any damage from merging shows.
+
+- The calibrated merge stays within 0.0072 of the straight line at every stage. RRF (ties by
+  document id) is 14 to 20% below the old index at every stage.
+- Reference z-score fusion is up to 4.6% below the line. Weaviate reports 4.6% for it too, on the
+  same dataset and models.
+- With everything re-embedded, both models' scores beat the full rebuild (+0.0046, significant).
+- Codes 16 times smaller cost at most 0.003.
 
 ### E6: a migration without twice the memory
 
@@ -324,6 +379,29 @@ second job: re-ranking the new index's top 100 with a bit of the old model's opi
 
 On FiQA, codes 16 times smaller cost at most 0.004 nDCG@10 at any stage. With a single calibration
 step, codes 32 times smaller lose 0.13 to 0.19 at *p* = 0.8.
+
+### Cost
+
+HNSW with efSearch = 100, one thread, halfway through the migration (*p* = 0.5). Medians in
+milliseconds, without encoding the query.
+
+| | FiQA, MiniLM → bge | FiQA, ada-002 → 3-large | Quora, MiniLM → bge |
+| --- | --- | --- | --- |
+| One search in the finished index | 0.30 | 0.99 | 0.44 |
+| `dual_tail`, one core | 1.07 | 2.41 | 1.38 |
+| `dual_tail`, searches side by side | 0.45 | 1.03 | 0.54 |
+| `dual_fused`, one core | 1.30 | 2.97 | 1.62 |
+| `dual_fused`, searches side by side | 0.68 | 1.58 | 0.78 |
+| After the migration, re-ranking with codes | 0.41 | 1.16 | 0.53 |
+
+At the very start and end one of the lists covers under 10% of the documents and is scanned, which
+on Quora takes 2 to 3.5 ms more. Bytes per document, vectors and links:
+
+| | FiQA, MiniLM → bge | FiQA, ada-002 → 3-large | Quora, MiniLM → bge |
+| --- | --- | --- | --- |
+| Finished index alone | 1,808 | 12,560 | 1,808 |
+| Both indexes at the end, old vectors kept | 3,616 | 18,976 | 3,616 |
+| Both indexes at the end, old vectors as 16x codes | 2,183 | 13,244 | 2,177 |
 
 ### RQ2 follow-up: why native documents get lost
 
@@ -343,8 +421,7 @@ translated ones. Neither vector length nor the number of incoming links explains
 | SciFact | 5,183 | 300 | everything |
 | NFCorpus | 3,633 | 323 | everything |
 | FiQA-2018 | 57,638 | 648 | everything |
-| Quora | 522,931 | 10,000 | scale test |
-| DBpedia-entity | first 1M of 4.6M | 400 | scale test |
+| Quora | 522,931 | 10,000 (2,000 used) | scale test |
 
 Exact search over each full collection, nDCG@10 × 100, with the published value in brackets:
 
@@ -382,7 +459,7 @@ src/
   fusion.py          E5, E6: merging three searches, ranking with both models' scores
   compress.py        E6: small codes for the old vectors
 scripts/             one per step, numbered in the order they run
-tests/               116 tests, including one that corrupts the new vectors of unmigrated
+tests/               122 tests, including one that corrupts the new vectors of unmigrated
                      documents and checks that no strategy notices
 results/, figures/   what the scripts write
 NOTES.md             lab notebook: setup, predictions, outcomes
@@ -416,5 +493,7 @@ NOTES.md             lab notebook: setup, predictions, outcomes
   retrieval evaluation. CIKM, 2007.
 - Thakur et al. BEIR: A heterogeneous benchmark for zero-shot evaluation of information retrieval
   models. NeurIPS Datasets and Benchmarks, 2021.
+- Trengrove. Migrating embedding models in-place. [Weaviate blog](https://weaviate.io/blog/migrating-embeddings-in-place),
+  December 2026.
 - Vejendla. Drift-Adapter: A practical approach to near zero-downtime embedding model upgrades in
   vector databases. EMNLP, 2025.

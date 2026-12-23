@@ -3,6 +3,7 @@
     uv run python scripts/14_cost.py                                      # FiQA, MiniLM -> bge
     uv run python scripts/14_cost.py --old-model ada002 --new-model te3large
     uv run python scripts/14_cost.py --dataset quora --max-queries 1000   # 523k docs
+    uv run python scripts/14_cost.py --encode-only                        # just the query encoders, a minute
 
 E1's and E2's ms_per_query numbers can't be used as latency: E1 builds an index inside the timer,
 and part of E2's hybrid timing is an estimate. Here every index is built first, FAISS gets one
@@ -22,9 +23,11 @@ the 100 docs it returned. The codes are 16x smaller than the vectors, the smalle
 in E6.
 
 A search whose filter keeps under 10% of the docs is done as an exact scan, as in E2's hybrid.
-Encoding the query usually costs more than all of this, so it's measured as well (local models only).
+Encoding the query usually costs more than all of this, so it's measured as well (local models only,
+on the CPU, one query at a time).
 
-Writes cost_<dataset>_<old>_<new>.csv (latency and nDCG@10) and memory_<dataset>_<old>_<new>.csv.
+Writes cost_<dataset>_<old>_<new>.csv (latency and nDCG@10), memory_<dataset>_<old>_<new>.csv and
+encode_ms.csv.
 """
 
 import argparse
@@ -36,7 +39,7 @@ import pandas as pd
 
 import _path  # noqa: F401
 from src.compress import compress, train_codec
-from src.config import MIGRATIONS, MODELS, results_dir
+from src.config import LOCAL_MODELS, MIGRATIONS, MODELS, results_dir
 from src.data import load_beir
 from src.embed import get_embeddings, is_cached
 from src.fusion import MISSING, Lists, fit_line, fused, pair_scores, rerank, rrf, tail
@@ -99,9 +102,7 @@ def bytes_per_doc(index, n):
 
 
 def encode_ms(key, texts):
-    """Median ms to encode one query on its own on the CPU, or None for API models."""
-    if MODELS[key].get("api"):
-        return None
+    """Ms to encode each query on its own on the CPU."""
     from src.embed import load_model
     model = load_model(key, device="cpu")
     texts = [MODELS[key]["query_prefix"] + t for t in texts]
@@ -112,7 +113,27 @@ def encode_ms(key, texts):
         t0 = time.perf_counter()
         model.encode([t], show_progress_bar=False)
         ms.append(1000 * (time.perf_counter() - t0))
-    return float(np.median(ms))
+    return np.array(ms)
+
+
+def time_encoders(keys, texts, path):
+    """Time the local models among `keys` and put them in the CSV, keeping other models' rows."""
+    rows = []
+    for key in keys:
+        if MODELS[key].get("api"):
+            print(f"encoding one query with {key}: API model, not timed")
+            continue
+        ms = encode_ms(key, texts)
+        rows.append({"model": key, "queries": len(texts), "ms": np.median(ms), "ms_p95": np.percentile(ms, 95)})
+        print(f"encoding one query with {key}: {np.median(ms):.1f} ms on the CPU, "
+              f"95th percentile {np.percentile(ms, 95):.1f}", flush=True)
+    if rows:
+        new = pd.DataFrame(rows)
+        if path.exists():
+            before = pd.read_csv(path)
+            new = pd.concat([before[~before.model.isin(new.model)], new])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new.to_csv(path, index=False)
 
 
 def main():
@@ -124,7 +145,11 @@ def main():
     p.add_argument("--ef", type=int, default=100)
     p.add_argument("--max-queries", type=int, default=0)
     p.add_argument("--no-encode", action="store_true", help="skip timing the query encoders")
+    p.add_argument("--encode-only", action="store_true", help="time the query encoders and stop")
     args = p.parse_args()
+    if args.encode_only:
+        time_encoders(LOCAL_MODELS, load_beir(args.dataset).query_texts[:200], results_dir() / "encode_ms.csv")
+        return
     old, new = args.old_model, args.new_model or {"minilm": "bge", "ada002": "te3large"}[args.old_model]
     out = results_dir(old)
     out.mkdir(parents=True, exist_ok=True)
@@ -229,10 +254,7 @@ def main():
           .to_string(index=False))
 
     if not args.no_encode:
-        texts = [ds.query_texts[i] for i in keep[:200]]
-        for key in (old, new):
-            ms = encode_ms(key, texts)
-            print(f"encoding one query with {key}: " + (f"{ms:.1f} ms on the CPU" if ms else "API model, not timed"))
+        time_encoders((old, new), [ds.query_texts[i] for i in keep[:200]], results_dir() / "encode_ms.csv")
 
     # memory: vectors plus graph links, from the serialized indexes
     a_size, b_size = bytes_per_doc(a_index, n), bytes_per_doc(b_full, n)

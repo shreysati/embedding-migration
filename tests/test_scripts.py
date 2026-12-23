@@ -1,4 +1,4 @@
-"""Runs scripts 12 to 18 from start to finish on small made-up data, and tests E6's compression pieces."""
+"""Runs scripts 12 to 20 from start to finish on small made-up data, and tests E6's compression pieces."""
 
 import importlib.util
 import json
@@ -155,6 +155,77 @@ def test_e7_script_runs_and_never_tunes_on_test_queries(tmp_path, monkeypatch, c
     assert "how many labelled past queries" in capsys.readouterr().out
 
 
+def run_e7(tmp_path, monkeypatch, *argv):
+    mod = load_script("18_run_e7")
+    toy_beir(monkeypatch, mod, tmp_path, n_docs=900, n_q=40, d_a=16, d_b=32)
+    monkeypatch.setattr(mod, "load_log_labels", lambda ds: {f"l{i}": {ds.doc_ids[40 + i]: 1} for i in range(40)})
+    monkeypatch.setattr(sys, "argv", ["x", "--new-models", "bge", "--datasets", "toy", "--seeds", "1",
+                                      "--ps", "0", "0.1", "0.4", "0.8", "1", *argv])
+    mod.main()
+
+
+def test_e7_tune_only_gives_the_same_table_and_nothing_else(tmp_path, monkeypatch, capsys):
+    run_e7(tmp_path / "all", monkeypatch)
+    run_e7(tmp_path / "tune", monkeypatch, "--tune-only")
+    assert {f.name for f in (tmp_path / "tune").iterdir()} == {"e7_tune_size.csv", "e7_weight_scores.csv.gz"}
+    tables = [(tmp_path / d / "e7_tune_size.csv").read_text() for d in ("all", "tune")]
+    assert tables[0] == tables[1] and "cautious weight" in capsys.readouterr().out
+    # every query's score at every weight: enough to choose the weight again without the vectors
+    w = pd.read_csv(tmp_path / "tune" / "e7_weight_scores.csv.gz").set_index("queries").filter(regex=r"^w\d")
+    chosen = pd.read_csv(tmp_path / "all" / "e7_chosen.csv").set_index("order").loc["demand"]
+    assert w.columns[int(w.loc["past"].mean().argmax())] == f"w{chosen.weight}"
+    assert w.loc["test"].mean()["w0.0"] == pytest.approx(chosen.full_rebuild)
+
+
+def test_the_cautious_weight_needs_a_reason():
+    mod = load_script("18_run_e7")
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 0.2, (400, len(mod.WEIGHTS)))
+    noise -= noise.mean(axis=0)                                # so the means are exactly what's added below
+    bump = np.array([0, 0, 0, 0.002, 0, 0, 0, 0, 0, 0, 0])
+    assert mod.best_weight(noise + bump) == 3 and mod.cautious_weight(noise + bump) == 0     # could be luck
+    assert mod.cautious_weight(noise + 100 * bump) == 3                                      # couldn't
+    hill = np.array([0, 0.1, 0.199, 0.2, 0.1, 0, 0, 0, 0, 0, 0])                             # 2 is as good as 3
+    assert mod.best_weight(noise + hill) == 3 and mod.cautious_weight(noise + hill) == 2
+
+
+def test_recipe_waits_until_20_percent(tmp_path, monkeypatch, capsys):
+    run_e7(tmp_path, monkeypatch)
+    mod = load_script("20_recipe")
+    monkeypatch.setattr(mod, "results_dir", lambda old="minilm": tmp_path if old == "minilm" else tmp_path / "none")
+    e7 = mod.read("e7")
+    c = mod.curves(e7)
+    assert (c["recipe"][0.1] == c["dual_tail"][0.0]).all()                     # still the old index
+    tuned = e7[(e7.order == "demand") & (e7.strategy == "tuned") & (e7.p == 0.4)].set_index("query_id")["ndcg@10"]
+    assert (c["recipe"][0.4].droplevel(mod.PAIR) == tuned.sort_index()).all()  # and then E7's recipe
+    # RRF is only in there once it has been run, with ties going to the bigger side
+    rrf = e7[(e7.order == "random") & (e7.strategy == "dual_rrf")].drop(columns=["order", "strategy"])
+    rrf = pd.concat([rrf.assign(first=side, **{"ndcg@10": value}) for side, value in (("old", 0.2), ("new", 0.7))])
+    r = mod.curves(e7, rrf)["rrf"]
+    assert (r[0.1] == 0.2).all() and (r[0.8] == 0.7).all() and (r[0.0] == c["dual_tail"][0.0]).all()
+    mod.main()
+    t = pd.read_csv(tmp_path / "recipe_stages.csv")
+    assert t.p.tolist() == [0.4, 0.8] and np.allclose(t.mean_diff, t.recipe - t.old_index)
+    assert "of 2 stages" in capsys.readouterr().out
+
+
+def test_rrf_ties_script_runs(tmp_path, monkeypatch, capsys):
+    for name, more in (("12_run_e5", ["0", "1"]), ("19_rrf_ties", [])):       # E5 has the scores it's checked against
+        mod = load_script(name)
+        toy_beir(monkeypatch, mod, tmp_path, n_docs=900, n_q=40, d_a=16, d_b=32)
+        monkeypatch.setattr(sys, "argv", ["x", "--new-models", "bge", "--datasets", "toy", "--seeds", "2", "--tag",
+                                          "small", "--ps", "0.1", "0.8", *more])
+        mod.main()
+    assert "check: 160 of 160 scores are in the earlier results too, max difference 0\n" in capsys.readouterr().out
+    r = pd.read_csv(tmp_path / "rrf_small_runs.csv")
+    assert len(r) == 2 * 2 * 3
+    m = r.groupby(["p", "first"])["ndcg@10"].mean()
+    assert m[0.1, "old"] > m[0.1, "doc id"] > m[0.1, "new"]                    # few docs migrated: old first is best
+    t = pd.read_csv(tmp_path / "rrf_small_tests.csv").set_index(["against", "p"])
+    assert t.loc[("dual_tail", 0.1), "rrf"] == pytest.approx(m[0.1, "old"])
+    assert t.loc[("dual_tail", 0.8), "rrf"] == pytest.approx(m[0.8, "new"])
+
+
 def test_answers_are_limited_to_migrated_docs():
     mod = load_script("18_run_e7")
     labels = {"a": {"d1": 1, "d2": 1}, "b": {"d3": 1}}
@@ -163,9 +234,13 @@ def test_answers_are_limited_to_migrated_docs():
 
 def test_paper_figures_from_toy_results(tmp_path, monkeypatch):
     for name, argv in (("12_run_e5", ["--seeds", "1", "--ps", "0", "0.4", "1"]), ("13_run_e6", ["--ps", "0.4"]),
-                       ("15_mixed_index_diagnosis", ["--ps", "0.1", "0.5"])):
+                       ("15_mixed_index_diagnosis", ["--ps", "0.1", "0.5"]),
+                       ("18_run_e7", ["--seeds", "1", "--ps", "0", "0.4", "1"])):
         mod = load_script(name)
         toy_beir(monkeypatch, mod, tmp_path, n_docs=1200, n_q=30, d_a=16, d_b=32)
+        if name == "18_run_e7":
+            answers = {f"l{i}": {mod.load_beir("toy").doc_ids[30 + i]: 1} for i in range(40)}
+            monkeypatch.setattr(mod, "load_log_labels", lambda ds, a=answers: a)
         monkeypatch.setattr(sys, "argv", ["x", "--new-models", "bge", "--datasets", "fiqa", *argv])
         mod.main()
         for f in tmp_path.glob("*.csv"):       # the toy dataset is called "toy", the figures know the real names
@@ -175,8 +250,8 @@ def test_paper_figures_from_toy_results(tmp_path, monkeypatch):
     monkeypatch.setattr(figs, "figures_dir", lambda *_: tmp_path / "figures")
     monkeypatch.setattr(sys, "argv", ["x"])
     figs.main()
-    assert {f.stem for f in (tmp_path / "figures").iterdir()} == {"paper_both_models", "paper_memory",
-                                                                  "paper_reachability", "paper_when"}
+    assert {f.stem for f in (tmp_path / "figures").iterdir()} == {"paper_memory", "paper_reachability", "paper_recipe",
+                                                                  "paper_when"}
 
 
 def test_e6_script_runs(tmp_path, monkeypatch, capsys):
@@ -321,6 +396,17 @@ def test_top_is_exact_search(fake_hub):
     want_s, want_r = search(old[rows], q_old, 20)
     assert (r == rows[want_r]).all() and np.allclose(s, want_s, atol=1e-6)
     assert mod.top(q_old @ old.T, np.array([], dtype=int)) is None
+
+
+def test_encoder_timings_are_saved(tmp_path, monkeypatch, capsys):
+    mod = load_script("14_cost")
+    monkeypatch.setattr(mod, "encode_ms", lambda key, texts: np.full(len(texts), 5.0 if key == "minilm" else 9.0))
+    path = tmp_path / "encode_ms.csv"
+    mod.time_encoders(["minilm", "bge"], ["a", "b"], path)
+    mod.time_encoders(["ada002", "minilm"], ["a", "b", "c"], path)         # a second run replaces a model's old row
+    t = pd.read_csv(path).set_index("model")
+    assert sorted(t.index) == ["bge", "minilm"] and t.ms["bge"] == 9 and t.queries["minilm"] == 3
+    assert "API model, not timed" in capsys.readouterr().out
 
 
 def test_cost_script_runs(tmp_path, monkeypatch, capsys):

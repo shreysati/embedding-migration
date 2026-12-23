@@ -5,7 +5,7 @@ the migrated docs M, scored by both models. That only works because our old inde
 whole: every migrated doc still has its A vector. Two concurrent pieces of work get a
 calibration sample other ways, so E4 runs all of them side by side.
 
-    keep a sample (ours): the migrated docs themselves, scored by both models
+    keep a sample: the migrated docs themselves, scored by both models
         dual_tail        line through the r-th best A and r-th best B scores over M (E1)
         dual_calibrated  mean and spread of both models' scores over a sample of M (E1)
 

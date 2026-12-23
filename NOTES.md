@@ -291,3 +291,60 @@ so Quora, which I haven't touched, is the real check.
 13. The whole recipe has a higher AUC than dual_tail with a random order on at least 10 of 12 pairs.
 14. Quora: the tuned weight is above the full rebuild, and the recipe's AUC is above dual_tail with a
     random order.
+
+## 2026-12-23: E7, Quora and latency results
+Ran overnight with the PC left alone. Rows that E1, E4, E5, E6 and E7 share are identical (max
+difference 0), on Quora too.
+
+How the predictions did:
+10. Right. On Quora dual_tail is never more than 0.0072 off the line. RRF is 14 to 20% below the old
+    index at every stage.
+11. Right, barely. The tuned weight is never significantly below the full rebuild, and above it on 9 of
+    12, but on FiQA -> MPNet only by 0.0001. Significantly above on 4.
+12. Right. 0.1 on both.
+13. Right, on 12 of 12.
+14. Right. Tuned weight +0.0017 over the rebuild (not significant), recipe's AUC +0.0035 over dual_tail
+    with a random order (significant).
+
+What I take from it:
+- With popular docs first, merging from the first doc on is a mistake. On Quora it's significantly below
+  the old index at p = 0.05 and 0.1 (-0.008), on FiQA -> bge 0.011 below. At p = 0.05 to 0.2, migrated
+  docs get more of the top 10 than either model alone would give them on 37 of 39 stages. They were picked
+  because the old model scores them high, so a line fitted on them probably puts all the other docs too low.
+- So keep the old index until 20% is done and only then switch (20_recipe.py, no new runs needed). That's
+  the first stage where the recipe is above the old index on all 13 pairs. From there it's above it at 52
+  of 52 stages, significantly at 35. I came up with this after seeing the results, so it doesn't count as
+  a prediction.
+- Choosing the weight from few labels is risky when the upgrade is big. With 50 labelled queries, 42% of
+  draws lose more than 0.005 on SciFact -> 3-large and on FiQA -> 3-large.
+- Weaviate says their fusion gets up to 4.6% below the line on Quora with the same two models. My version
+  of it: 4.6%. Good sign that I built it right.
+- Latency on Quora at p = 0.5: dual_tail 1.38 ms on one core (one search: 0.44), 0.54 with the searches side
+  by side. 14_cost.py printed how long encoding a query takes but never saved it. Fixed, to be rerun.
+
+## 2026-12-23: who wins RRF's ties
+- Weaviate's RRF loses 36% on Quora, mine 20%. Probably because of ties. The best doc of the old index and
+  the best doc of the new one have the same RRF score, and nothing says which goes first. Mine stayed tied,
+  so pytrec_eval broke them by doc id, which is as good as random.
+- It matters a lot. SQuAD (my pilot data), MiniLM -> bge, p = 0.05, compared with the old index: old list
+  first -7%, by doc id -20%, new list first -34%.
+- So part of "RRF is up to 0.17 below the old index" is bad luck with ties, in all of E1 to E7. The fair
+  comparison is RRF at its best: ties go to the bigger side. 19_rrf_ties.py runs it on all pairs.
+- On SQuAD, RRF at its best is still significantly below dual_tail at 18 of 18 stages.
+
+Two fixes for the early dip that I tried on SQuAD and dropped:
+- 5% random docs first, then popular ones, line fitted on the random ones only. Worse at most stages: 1,048
+  docs are too few to show what the top of the ranking looks like.
+- Weighting migrated docs by one over their chance of being migrated. Migrated docs' share of the top 10
+  gets close to right (0.21 to 0.19, should be 0.18), but nDCG@10 gains 0.003 at most, and only below 20%.
+  So the skewed sample is real but it isn't the whole reason for the dip.
+
+## 2026-12-23: predictions for the last runs (before running)
+RRF at its best, 12 pairs, 72 stages:
+15. Never significantly better than dual_tail, significantly worse at 50 stages or more.
+16. Below the old index at 40 stages or more.
+17. Quora, p = 0.05, new list first: 33 to 39% below the old index. That would explain Weaviate's 36%.
+Cautious weight (the smallest one within one standard error of the best):
+18. With 50 labelled queries, at most 20% of draws lose more than 0.005 on any pair (picking the best one:
+    42% at worst).
+After this I stop running things and write the paper.

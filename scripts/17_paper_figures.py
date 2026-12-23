@@ -8,9 +8,12 @@
                             its top 10 is always migrated docs, however few of them there are
     paper_reachability.png  RQ2: what HNSW misses in a mixed index is what its links don't lead to
     paper_order.png         E4: which ways of calibrating survive a re-embedding order that isn't random
-    paper_both_models.png   E5: ranking migrated docs by both models' scores, against the full rebuild
     paper_when.png          E5, E7: which trick helps depends on how much better the new model is
+    paper_recipe.png        E7: the whole recipe, with nothing changing for users until 20% is done
     paper_memory.png        E6: how small migrated docs' old vectors can get, and what they're worth later
+
+RRF is drawn at its best, with ties going to the bigger side, once 19_rrf_ties.py has been run. Until
+then its ties are broken by doc id.
 
 Both migrations go into the same figures. A figure whose CSVs aren't there yet is skipped.
 Sizes are for an ACM two-column page: 7.0 in across both columns, 3.33 in for one.
@@ -43,6 +46,7 @@ LOOK = {
     "dual_fused": ("calibrated, both models' scores", "#0F6F78", "P", "-"),
 }
 LINE = dict(color="black", lw=0.8, ls=(0, (4, 2)), zorder=1)      # the straight line
+SWITCH_AT = 0.2      # when the recipe stops using the old index alone, as in 20_recipe.py
 
 
 def set_style():
@@ -84,13 +88,31 @@ def plot(ax, x, y, strategy, **kw):
     return ax.plot(x, y, color=color, marker=marker, ls=ls, label=text, mec="white", mew=0.3, **kw)
 
 
+def rrf_at_its_best():
+    """RRF's mean nDCG@10 per pair and p with ties going to the bigger side. None if it hasn't been run."""
+    r = read("rrf_runs.csv")
+    if r is None:
+        return None
+    r = r[r["first"] == np.where(r.p < 0.5, "old", "new")]
+    return r.groupby(["old_model", "new_model", "dataset", "p"])["ndcg@10"].mean()
+
+
 def e1_means():
-    """E1 averaged over seeds: one row per pair, strategy and p. Adapter strategies use Procrustes."""
+    """E1 averaged over seeds: one row per pair, strategy and p. Adapter strategies use Procrustes.
+
+    ndcg_e1 is RRF as it was in E1, with ties broken by doc id.
+    """
     s = read("e1_summary.csv")
     if s is None:
         return None
     s = s[s.adapter.fillna("-").isin(["-", "procrustes"])]
-    return s.rename(columns={"ndcg@10_mean": "ndcg", "top10_from_m_mean": "share"})
+    s = s.rename(columns={"ndcg@10_mean": "ndcg", "top10_from_m_mean": "share"})
+    s["ndcg_e1"], best = s.ndcg, rrf_at_its_best()
+    if best is not None:
+        rows = s.strategy == "dual_rrf"
+        key = pd.MultiIndex.from_frame(s.loc[rows, ["old_model", "new_model", "dataset", "p"]])
+        s.loc[rows, "ndcg"] = best.reindex(key).fillna(s[rows].set_axis(key).ndcg).to_numpy()
+    return s
 
 
 def curves():
@@ -129,7 +151,7 @@ def line_and_rrf():
     if s is None:
         return None
     fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 1.95))
-    grid = sorted(s.p.unique())
+    grid, ties_known = sorted(s.p.unique()), (s.ndcg != s.ndcg_e1).any()
     for strat in ("dual_rrf", "dual_tail"):
         off, share = [], []
         for old, new, d in pairs_in(s):
@@ -139,6 +161,10 @@ def line_and_rrf():
             off.append((t[strat] - line).to_numpy())
             share.append(g[g.strategy == strat].set_index("p").share.loc[grid].to_numpy())
         color = LOOK[strat][1]
+        if strat == "dual_rrf" and ties_known:       # what it costs on top when ties go at random
+            r = s[s.strategy == strat].groupby("p")[["ndcg", "ndcg_e1"]].mean().loc[grid]
+            at_random = np.mean(off, axis=0) + (r.ndcg_e1 - r.ndcg).to_numpy()
+            left.plot(grid, at_random, color=color, lw=1.0, ls=":", zorder=2)
         for ax, ys in ((left, off), (right, share)):
             inner = slice(None) if ax is left else slice(1, -1)      # at p = 0 and 1 there's only one list
             for y in ys:
@@ -149,7 +175,14 @@ def line_and_rrf():
     left.set_ylabel("nDCG@10 minus the line")
     right.set_ylabel("migrated docs in the top 10")
     left.text(0.5, 0.008, "calibrated", color=LOOK["dual_tail"][1], ha="center", va="bottom", fontsize=7.5)
-    left.text(0.5, -0.158, "RRF", color=LOOK["dual_rrf"][1], ha="center", va="top", fontsize=7.5)
+    blue = LOOK["dual_rrf"][1]
+    if ties_known:
+        both = [Line2D([], [], color=blue, marker="^", ls="--", lw=1.0, mec="white", mew=0.3),
+                Line2D([], [], color=blue, ls=":", lw=1.0)]
+        left.legend(both, ["RRF at its best", "ties at random"], loc="lower center", labelcolor=blue, fontsize=7,
+                    handlelength=1.6, handletextpad=0.4, labelspacing=0.2, borderaxespad=0.1)
+    else:
+        left.text(0.5, -0.158, "RRF", color=blue, ha="center", va="top", fontsize=7.5)
     right.text(0.03, 0.53, "RRF", color=LOOK["dual_rrf"][1], ha="left", va="bottom", fontsize=7.5)
     right.text(1.0, 0.36, "calibrated", color=LOOK["dual_tail"][1], ha="right", va="top", fontsize=7.5)
     left.set_ylim(-0.185, 0.03)
@@ -165,11 +198,10 @@ def reachability():
     if r is None:
         return None
     fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.0), gridspec_kw={"width_ratios": [1, 1.1]})
-    groups = {"native": ("#0F6F78", "o", (8, -3)), "translated": ("#8A5A00", "s", (2, -11))}
-    # left: the pair where the gap is widest, at the shortest candidate list
+    groups = {"native": ("#0F6F78", "o", (8, -3)), "translated": ("#8A5A00", "s", (2, -17))}
+    # left: the biggest corpus and the model where it happens, at the shortest candidate list
     low = r[r.ef_search == r.ef_search.min()]
-    gap = low.pivot(index=["old_model", "new_model", "dataset", "p"], columns="group", values="missed")
-    o, n, d, _ = (gap.native - gap.translated).idxmax()
+    o, n, d = "minilm", "bge", "fiqa"
     for name, (color, marker, offset) in groups.items():
         g = low[(low.old_model == o) & (low.new_model == n) & (low.dataset == d) & (low.group == name)].sort_values("p")
         left.plot(g.p, g.missed, color=color, marker=marker, lw=1.4, ms=3.6)
@@ -188,7 +220,7 @@ def reachability():
     # square-root axes: most values are tiny, and some are 0
     right.set_xscale("function", functions=(lambda x: np.sqrt(np.maximum(x, 0)), np.square))
     right.set_yscale("function", functions=(lambda x: np.sqrt(np.maximum(x, 0)), np.square))
-    ticks = [t for t in (0, 0.002, 0.01, 0.05, 0.1, 0.2, 0.3) if t <= end]
+    ticks = [t for t in (0, 0.01, 0.05, 0.1, 0.2, 0.3) if t <= end]
     right.set_xticks(ticks, [f"{t:g}" for t in ticks])
     right.set_yticks(ticks, [f"{t:g}" for t in ticks])
     right.set_xlim(-0.00005, end)
@@ -233,60 +265,45 @@ def order():
     return fig
 
 
-def both_models(tag=""):
-    ends, s = read(f"e5_{tag}ends.csv"), read(f"e5_{tag}summary.csv")
-    if ends is None or s is None:
+def recipe():
+    """What each piece of E7's recipe adds, on the biggest BEIR dataset and on Quora."""
+    found = [x for x in (read("e7_runs.csv"), read("e7_quora_runs.csv")) if x is not None]
+    if not found:
         return None
-    pairs = pairs_in(ends)
-    ends = ends.set_index(["old_model", "new_model", "dataset"])
-    # the curves shown: where the upgrade gains the least and where it gains the most
-    gain = ends.full_rebuild - ends.stale
-    shown = [gain.idxmin(), gain.idxmax()] if len(pairs) > 1 else [pairs[0]]
-    fig, axes = plt.subplots(1, 1 + len(shown), figsize=(FULL_WIDTH, 0.85 + 0.15 * max(len(pairs), 9)),
-                             gridspec_kw={"width_ratios": [1.15] + [1] * len(shown)})
-    ax = axes[0]
-    for y, key in enumerate(reversed(pairs)):
-        r = ends.loc[key]
-        ax.plot([min(r.stale, r.full_rebuild, r.both), max(r.stale, r.full_rebuild, r.both)], [y, y],
-                color="#C8C8C8", lw=1.0, zorder=1)
-        ax.scatter(r.stale, y, marker="s", s=13, color=LOOK["stale"][1], zorder=2)
-        ax.scatter(r.full_rebuild, y, marker="|", s=48, color="black", lw=1.4, zorder=3)
-        ax.scatter(r.both, y, marker="P", s=24, zorder=4, lw=0.7, edgecolor=LOOK["dual_fused"][1],
-                   facecolor=LOOK["dual_fused"][1] if r.significant else "white")
-    ax.set_yticks(range(len(pairs)), [f"{DATASETS.get(d, d)}, {label(o)} → {label(n)}" for o, n, d in reversed(pairs)],
-                  fontsize=6.5 if len(pairs) > 9 else 7)
-    ax.set_ylim(-0.6, len(pairs) - 0.4)
-    ax.margins(x=0.06)
-    ax.tick_params(axis="y", length=0)
-    ax.set_xlabel("nDCG@10")
-    ax.set_title("every document re-embedded")
-    for ax, (o, n, d) in zip(axes[1:], shown):
-        g = s[(s.old_model == o) & (s.new_model == n) & (s.dataset == d)]
-        r = ends.loc[(o, n, d)]
-        ax.plot([0, 1], [r.stale, r.full_rebuild], **LINE)
-        ax.axhline(r.full_rebuild, color="black", lw=0.6, zorder=1)
-        for strat in ("dual_tail", "dual_fused"):
-            for policy, ls, mfc in (("random", "-", None), ("demand", ":", "white")):
-                h = g[(g.strategy == strat) & (g.order == policy)].sort_values("p")
-                if len(h):
-                    color = LOOK[strat][1]
-                    ax.plot(h.p, h["ndcg@10_mean"], color=color, ls=ls, marker=LOOK[strat][2], lw=1.4,
-                            mfc=mfc or color, mec=color, mew=0.6, ms=3.4, zorder=3 if policy == "random" else 4)
-        ax.set_title(f"{DATASETS.get(d, d)}, {label(o)} → {label(n)}")
+    r = pd.concat(found, ignore_index=True)
+    r = r.groupby(["old_model", "new_model", "dataset", "order", "strategy", "p"])["ndcg@10"].mean()
+    shown = [k for k in (("minilm", "bge", "fiqa"), ("minilm", "mpnet", "fiqa"), ("ada002", "te3large", "fiqa"),
+                         ("minilm", "bge", "quora")) if k in r.index.droplevel(["order", "strategy", "p"])]
+    if not shown:
+        return None
+    fig, axes = plt.subplots(1, len(shown), figsize=(FULL_WIDTH * len(shown) / 4, 1.95), sharex=True, squeeze=False)
+    red, teal = LOOK["dual_tail"][1], LOOK["dual_fused"][1]
+    for ax, (o, n, d) in zip(axes[0], shown):
+        g = r.loc[o, n, d]
+        calibrated, popular, whole = (g.loc[k] for k in (("random", "dual_tail"), ("demand", "dual_tail"),
+                                                         ("demand", "tuned")))
+        old_index, gain = calibrated[0.0], calibrated[1.0] - calibrated[0.0]
+        whole = whole.where(whole.index >= SWITCH_AT, old_index)       # nothing changes for users before that
+        ax.axhline(0, color=LOOK["stale"][1], lw=0.6, zorder=0)
+        ax.axhline(gain, color="black", lw=0.8, zorder=1)
+        ax.plot([0, 1], [0, gain], **LINE)
+        ax.plot(calibrated.index, calibrated - old_index, color=red, marker="o", lw=1.1, mec="white", mew=0.3, zorder=3)
+        ax.plot(popular.index, popular - old_index, color=red, marker="o", lw=1.1, ls=(0, (1, 1.2)), mfc="white",
+                mew=0.7, zorder=4)
+        ax.plot(whole.index, whole - old_index, color=teal, marker="P", lw=1.8, ms=4.4, mec="white", mew=0.4, zorder=5)
+        ax.set_title(f"{DATASETS[d]}\n{label(o)} → {label(n)}", fontsize=7)
         ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
-        ax.set_xlabel("share re-embedded, p")
         ax.margins(y=0.08)
-    axes[1].set_ylabel("nDCG@10")
-    handles = [Line2D([], [], ls="", marker="s", ms=3.6, color=LOOK["stale"][1]),
-               Line2D([], [], color="black", lw=0.9),
-               Line2D([], [], color=LOOK["dual_fused"][1], marker="P", ms=4.2, lw=1.4),
-               Line2D([], [], color=LOOK["dual_tail"][1], marker="o", ms=3.4, lw=1.4),
-               Line2D([], [], color="#555555", marker="o", mfc="white", ms=3.4, lw=1.4, ls=":"),
-               Line2D([], [], **LINE)]
-    fig.tight_layout(w_pad=0.9, rect=(0, 0.2 / fig.get_figheight(), 1, 1))
-    fig.legend(handles, ["old index only", "full rebuild", "both models' scores", "calibrated", "demand order",
-                         "straight line"], loc="lower center", bbox_to_anchor=(0.5, 0.0), ncol=6, columnspacing=1.3,
-               handlelength=2.0, handletextpad=0.5)
+    handles = [Line2D([], [], color=teal, marker="P", ms=4.4, lw=1.8, mec="white", mew=0.4),
+               Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1, ls=(0, (1, 1.2)), mfc="white", mew=0.7),
+               Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1), Line2D([], [], **LINE),
+               Line2D([], [], color="black", lw=0.8)]
+    fig.supxlabel("share of the corpus re-embedded, p", fontsize=8, y=0.03)
+    axes[0, 0].set_ylabel("nDCG@10 minus\nthe old index")
+    fig.tight_layout(rect=(0, -0.02, 1, 0.92), w_pad=0.6)
+    fig.legend(handles, ["the whole recipe", "calibrated, popular docs first", "calibrated, random order",
+                         "straight line", "full rebuild"], loc="upper center", ncol=5, bbox_to_anchor=(0.52, 1.02),
+               columnspacing=1.3, handlelength=2.0, handletextpad=0.5)
     return fig
 
 
@@ -373,8 +390,7 @@ def memory():
 
 
 FIGURES = {"paper_curves": curves, "paper_line_and_rrf": line_and_rrf, "paper_reachability": reachability,
-           "paper_order": order, "paper_both_models": both_models, "paper_when": when_it_helps,
-           "paper_memory": memory}
+           "paper_order": order, "paper_when": when_it_helps, "paper_recipe": recipe, "paper_memory": memory}
 
 
 def main():
