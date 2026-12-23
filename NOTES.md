@@ -185,3 +185,64 @@ Limits:
 - "Free" means no extra embedding calls. dual_tail still has to keep the old vectors of every
   migrated doc; dual_refz only keeps R's.
 - dual_tail_unpaired is not PoTAS (no adapter, no training), so this says nothing about PoTAS itself.
+
+## 2026-12-22: what the saved results already say (E1 and E4 files, nothing new run)
+- Straight line: under a random order dual_tail sits at stale + p * (full rebuild - stale). All 72
+  mid-migration stages are within 0.01 nDCG@10 of it (mean -0.0014, worst -0.0098, best +0.0054).
+  Makes sense: a relevant doc is ranked by the new model with probability p, by the old one otherwise.
+- RRF: exactly half of the top 10 is migrated docs in every single run, whatever p is. No doc is in both
+  lists, so RRF just alternates between them. It's below the old index at 65 of 72 stages (worst
+  -0.169) and 0.079 below the line on average.
+- So with a random order, no calibrated merge can beat the line by much. E5 tries to get above it, E6
+  asks what it costs in memory.
+- Correction to the RQ2 notes above: "gone by ef=400" was the average over all p. At p = 0.05 the gap
+  between translated and native recall is still there at ef=400: 0.081 on FiQA -> bge (native 0.885)
+  and 0.024 on NFCorpus -> bge (native 0.961).
+
+## 2026-12-22: pilot for E5, E6 and the RQ2 follow-up
+Run by Claude in its own sandbox while writing the code, not on my machine. Data: SQuAD (21k
+paragraphs, 3,000 questions), which isn't one of my test datasets. Three pairs: MiniLM -> bge-small,
+and a small static model (potion-base-32M) -> MiniLM and -> bge-small.
+- Ranking by both models' scores (70% new, 30% old) beat the full rebuild on 3 of 3 pairs, by 0.021 to
+  0.029. The 30% was fixed here and doesn't get tuned on BEIR.
+- MiniLM -> bge: with that, 20-40% of the docs re-embedded already matched the finished rebuild.
+- Putting docs that past queries used first helped when the test queries ask about the same docs, and
+  not when they don't.
+- Migrated docs' old vectors as codes, 32x smaller (48 bytes for MiniLM): with the line fitted in two
+  steps it costs 0.003 to 0.008 on MiniLM -> bge and up to 0.014 on the other two. In one step it's a
+  disaster (dual_tail 0.740 -> 0.611 at p = 0.8).
+- After the migration, re-ranking the new index's top 100 with those codes beat the full rebuild on 3 of
+  3 pairs (+0.009 to +0.026).
+- RQ2: vector length and number of in-links don't explain the lost native docs. Being cut off does.
+  Take a query's exact top efSearch and only the links among those docs: every doc HNSW missed, native
+  or translated, had no path to it from the main part (100% of the misses at efSearch 100, 200 and 400).
+  It has to be so: when the search stops, the links of every doc on its list have been checked.
+Careful: SQuAD questions are written for one paragraph, so it's an easy case. Expect less on BEIR.
+
+Related work for these (searched 22 Dec, from abstracts and summaries, to read before citing):
+- Cut off: Hua et al. (Proc. ACM Manag. Data 3(6), Dec 2025, doi 10.1145/3769783) already prove that a
+  search finds whatever its results link to inside the query's nearest neighbours. So the explanation
+  is theirs. Applying it to an index that holds two model versions is mine.
+- ResGraph (Gu et al., arXiv 2609.23036) builds the new graph faster from the old one. It doesn't
+  serve queries in between.
+- Averaging two rankers' scores is an old idea. I found nobody using it on the migrated docs during a
+  migration, or compressing the old vectors that are left behind.
+
+## 2026-12-22: E5, E6, RQ2 follow-up and Quora predictions (before running)
+E5, 12 pairs:
+1. Every doc re-embedded and ranked by both models beats the full rebuild on at least 10 of 12 pairs.
+2. Random order: dual_fused has a higher AUC than dual_tail on at least 10 of 12 pairs.
+3. On the 5 pairs where the upgrade gains less than 0.02 (SciFact and NFCorpus -> MPNet, all three
+   -> 3-small), dual_fused matches the full rebuild by p = 0.6 on at least 4.
+4. The demand order helps dual_tail significantly on at most 3 of 12 pairs, because BEIR's train and
+   dev queries mostly ask about other docs than the test queries. If anywhere, on NFCorpus.
+5. Under the demand order dual_tail_unpaired is significantly below dual_tail on at least 8 of 12.
+E6, FiQA, 4 pairs:
+6. Two lines, 16x codes: at most 0.005 below full precision at every stage.
+7. One line, 32x codes: more than 0.02 below full precision at p = 0.8 on at least 3 of 4 pairs.
+8. After the migration, re-ranking with 32x codes beats the full rebuild on at least 3 of 4 pairs.
+RQ2 follow-up:
+9. At least 95% of the docs HNSW misses are cut off, and at p = 0.05 native docs are cut off at least
+   twice as often as translated ones on all three bge pairs.
+Quora, 523k docs, MiniLM -> bge, 2,000 queries:
+10. dual_tail within 0.01 of the straight line at every stage, dual_rrf below the old index at every stage.
