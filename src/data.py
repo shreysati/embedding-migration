@@ -88,3 +88,19 @@ def load_beir(name, split="test", data_dir=DATA_DIR):
     log_texts = [all_queries[qid] for qid in log_ids]
 
     return Dataset(name, doc_ids, doc_texts, query_ids, query_texts, qrels, log_ids, log_texts)
+
+
+def load_log_labels(ds, data_dir=DATA_DIR):
+    """Labels of the logged queries (train and dev), for choosing a weight in E7. Test labels aren't in here."""
+    known, qrels = set(ds.log_ids), {}
+    for split in ("train", "dev"):
+        path = Path(data_dir) / ds.name / "qrels" / f"{split}.tsv"
+        if not path.exists():
+            continue
+        with open(path, encoding="utf-8") as f:
+            reader = csv.reader(f, delimiter="\t")
+            next(reader)
+            for qid, did, score in reader:
+                if str(qid) in known and int(score) > 0:
+                    qrels.setdefault(str(qid), {})[str(did)] = int(score)
+    return qrels

@@ -9,6 +9,7 @@
     paper_reachability.png  RQ2: what HNSW misses in a mixed index is what its links don't lead to
     paper_order.png         E4: which ways of calibrating survive a re-embedding order that isn't random
     paper_both_models.png   E5: ranking migrated docs by both models' scores, against the full rebuild
+    paper_when.png          E5, E7: which trick helps depends on how much better the new model is
     paper_memory.png        E6: how small migrated docs' old vectors can get, and what they're worth later
 
 Both migrations go into the same figures. A figure whose CSVs aren't there yet is skipped.
@@ -289,6 +290,46 @@ def both_models(tag=""):
     return fig
 
 
+def when_it_helps():
+    ends, tests, tuned = read("e5_ends.csv"), read("e5_tests.csv"), read("e7_ends.csv")
+    if ends is None or tests is None:
+        return None
+    keys = ["old_model", "new_model", "dataset"]
+    gain = (ends.full_rebuild - ends.stale).set_axis(pd.MultiIndex.from_frame(ends[keys]))
+    order = tests[tests.comparison == "demand vs random, dual_tail"]
+    marks = {"scifact": "o", "nfcorpus": "s", "fiqa": "^"}
+    fig, axes = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.2), sharex=True)
+
+    def dots(ax, t, color):
+        for r in t.itertuples():
+            ax.scatter(gain[r.old_model, r.new_model, r.dataset], r.mean_diff, marker=marks[r.dataset], s=16, lw=0.8,
+                       edgecolor=color, facecolor=color if r.significant else "white", zorder=3)
+
+    dots(axes[0], ends[ends.dataset.isin(marks)], LOOK["dual_fused"][1])
+    if tuned is not None:
+        t = tuned[tuned.dataset.isin(marks)]
+        for r in t.itertuples():
+            axes[0].scatter(gain[r.old_model, r.new_model, r.dataset], r.mean_diff, marker="_", s=36, lw=1.4,
+                            color="#C27C0E", zorder=4)
+    dots(axes[1], order[order.dataset.isin(marks)], LOOK["dual_tail"][1])
+    for ax, title in zip(axes, ("scoring with both models", "popular documents first")):
+        ax.axhline(0, color="black", lw=0.6, zorder=1)
+        ax.set_title(title, fontsize=7.5)
+        ax.set_xlabel("gain from the upgrade")
+        ax.margins(0.1)
+    axes[0].set_ylabel("nDCG@10 minus full rebuild")
+    axes[1].set_ylabel("AUC minus random order")
+    handles = [Line2D([], [], ls="", marker=m, ms=3.8, mfc="white", mec="#555555", mew=0.8) for m in marks.values()]
+    texts = [DATASETS[d] for d in marks]
+    if tuned is not None:
+        handles.append(Line2D([], [], ls="", marker="_", ms=6, mew=1.4, color="#C27C0E"))
+        texts.append("tuned weight")
+    fig.tight_layout(w_pad=0.8, rect=(0, 0, 1, 0.93))
+    fig.legend(handles, texts, loc="upper center", ncol=len(texts), bbox_to_anchor=(0.53, 1.0), columnspacing=1.0,
+               handletextpad=0.2)
+    return fig
+
+
 def memory():
     found = [x for x in (read("e6_runs.csv"), read("e6_quora_runs.csv")) if x is not None]
     if not found:
@@ -332,7 +373,8 @@ def memory():
 
 
 FIGURES = {"paper_curves": curves, "paper_line_and_rrf": line_and_rrf, "paper_reachability": reachability,
-           "paper_order": order, "paper_both_models": both_models, "paper_memory": memory}
+           "paper_order": order, "paper_both_models": both_models, "paper_when": when_it_helps,
+           "paper_memory": memory}
 
 
 def main():

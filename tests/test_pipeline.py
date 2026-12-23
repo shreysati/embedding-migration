@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.data import load_beir  # noqa: E402
+from src.data import load_beir, load_log_labels  # noqa: E402
 from src.embed import get_embeddings  # noqa: E402
 from src.metrics import evaluate  # noqa: E402
 from src.search import ann_recall, build_hnsw, exact_search, hnsw_search, to_run  # noqa: E402
@@ -83,6 +83,16 @@ def test_query_log_never_contains_test_queries(tmp_path):
     assert "copycat" not in ds.log_ids and ds.log_texts[ds.log_ids.index("q1")] == "title1 word1"
     vecs, ids = get_embeddings(ds, "minilm", "log", model=FakeModel(), cache_dir=tmp_path / "cache")
     assert vecs.shape == (31, 384) and ids == ds.log_ids
+
+
+def test_log_labels_never_include_test_queries(tmp_path):
+    folder = make_fake_beir(tmp_path / "data")
+    head = "query-id\tcorpus-id\tscore\n"
+    (folder / "scifact" / "qrels" / "train.tsv").write_text(head + "q1\td1\t1\nq2\td2\t1\nq3\td3\t0\n")
+    (folder / "scifact" / "qrels" / "dev.tsv").write_text(head + "q5\td5\t2\n")
+    ds = load_beir("scifact", data_dir=folder)
+    # q2 is a test query and q3's only label says "not relevant"
+    assert load_log_labels(ds, data_dir=folder) == {"q1": {"d1": 1}, "q5": {"d5": 2}}
 
 
 def test_embeddings_are_cached_and_unit_length(fake):

@@ -12,10 +12,14 @@ the two-index strategies are timed separately, so for each strategy we can repor
     one core     everything after the other
     in parallel  the slowest search, plus the merge (what a user would wait if the searches run side by side)
 
+Everything is timed in five passes over the queries and each query keeps its fastest, because other
+programs can only make a pass slower. Still, leave the computer alone while this runs.
+
 Merging, line fitting and the extra dot products of dual_fused are timed too. That part is numpy
 called one query at a time, so it's an upper limit; a real system would do it in C++. "rerank" is
 what's left after the migration in E6: one search of the new index, then the old model's codes for
-the 100 docs it returned.
+the 100 docs it returned. The codes are 16x smaller than the vectors, the smallest that cost nothing
+in E6.
 
 A search whose filter keeps under 10% of the docs is done as an exact scan, as in E2's hybrid.
 Encoding the query usually costs more than all of this, so it's measured as well (local models only).
@@ -43,6 +47,7 @@ from src.orders import get_order
 
 P_VALUES = [0.05, 0.2, 0.5, 0.8, 0.95]
 K = 100
+PASSES = 5
 
 
 def load_vectors(ds, key, kind):
@@ -51,18 +56,22 @@ def load_vectors(ds, key, kind):
     return get_embeddings(ds, key, kind)[0]
 
 
-def one_at_a_time(search, q, warmup=20):
+def timed(work, n):
+    """Run work(i) for i in range(n), PASSES times. Returns (results, each one's fastest time in ms)."""
+    best = np.full(n, np.inf)
+    for _ in range(PASSES):
+        got = []
+        for i in range(n):
+            t0 = time.perf_counter()
+            got.append(work(i))
+            best[i] = min(best[i], 1000 * (time.perf_counter() - t0))
+    return got, best
+
+
+def one_at_a_time(search, q):
     """Run search(query) for every query on its own. Returns (scores, rows, ms per query)."""
-    for x in q[:warmup]:
-        search(x[None])
-    scores, rows, ms = [], [], []
-    for x in q:
-        t0 = time.perf_counter()
-        s, i = search(x[None])
-        ms.append(1000 * (time.perf_counter() - t0))
-        scores.append(s[0])
-        rows.append(i[0])
-    return np.array(scores), np.array(rows), np.array(ms)
+    got, ms = timed(lambda i: search(q[i:i + 1]), len(q))
+    return np.concatenate([s for s, _ in got]), np.concatenate([r for _, r in got]), ms
 
 
 def filtered(index, rows, n, vecs, ef):
@@ -179,13 +188,10 @@ def main():
 
         def merged(fn):
             """Run a merge one query at a time. Returns ((scores, rows), ms per query)."""
-            got, ms = [], []
-            for i in range(len(qids)):
-                one = Lists((su[i:i + 1], ru[i:i + 1]), (sm[i:i + 1], rm[i:i + 1]), (sb[i:i + 1], rb[i:i + 1]))
-                t0 = time.perf_counter()
-                got.append(fn(one, i))
-                ms.append(1000 * (time.perf_counter() - t0))
-            return (np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])), np.array(ms)
+            ones = [Lists((su[i:i + 1], ru[i:i + 1]), (sm[i:i + 1], rm[i:i + 1]), (sb[i:i + 1], rb[i:i + 1]))
+                    for i in range(len(qids))]
+            got, ms = timed(lambda i: fn(ones[i], i), len(qids))
+            return (np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])), ms
 
         res, ms = merged(lambda one, i: rrf(one))
         record("dual_rrf", frac, res, [ms_u, ms_b], ms)
@@ -199,20 +205,16 @@ def main():
               f"{np.median(ms_m):.2f} ms, new index: {np.median(ms_b):.2f} ms, missing results {missing:.3f}")
 
     # after the migration: the new index, plus a code of the old vector per doc
-    pq = f"PQ{a_docs.shape[1] // 8}"
+    pq = f"PQ{a_docs.shape[1] // 4}"
     codec = train_codec(a_docs, pq)
     codes = codec.sa_encode(np.ascontiguousarray(a_docs, dtype=np.float32))
     decoded, pq_size = compress(a_docs, pq)
     slope = float(fit_line(search(decoded, a_q, K)[0], search(b_docs, b_q, K)[0])[0].mean())
     faiss.omp_set_num_threads(1)
     s, r, ms = one_at_a_time(lambda q: b_full.search(q, K), b_q)
-    done, extra = [], []
-    for i in range(len(qids)):
-        t0 = time.perf_counter()
-        done.append(rerank((s[i:i + 1], r[i:i + 1]), lambda x: (codec.sa_decode(codes[x[0]]) @ a_q[i])[None], slope))
-        extra.append(1000 * (time.perf_counter() - t0))
-    record("rerank", 1.0, (np.concatenate([d[0] for d in done]), np.concatenate([d[1] for d in done])),
-           [ms], np.array(extra))
+    got, extra = timed(lambda i: rerank((s[i:i + 1], r[i:i + 1]),
+                                        lambda x: (codec.sa_decode(codes[x[0]]) @ a_q[i])[None], slope), len(qids))
+    record("rerank", 1.0, (np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got])), [ms], extra)
     faiss.omp_set_num_threads(threads)
 
     cost = pd.DataFrame(rows)

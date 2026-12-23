@@ -29,10 +29,18 @@ Black dashes: a straight line from the old index to the finished rebuild.*
   Calibrating without them was significantly worse on 12 of 12 pairs.
 - **Query adapters aren't a substitute for re-embedding here.** From MiniLM they never beat the
   old index. From ada-002 they only did for text-embedding-3-large.
-- **Re-embedding the most diverse documents first doesn't help** the calibrated merge.
+- **Which documents go first matters when the upgrade is big.** Starting with the ones past queries
+  used, FiQA to text-embedding-3-large has 84% of its gain back with 40% re-embedded, against 38%
+  in random order. Starting with the most diverse documents doesn't help.
+- **The old vectors are still worth something when the upgrade is small.** Scoring documents with
+  both models beats the finished migration on 7 of 7 pairs where the new model is up to 0.035
+  better, and on 1 of 5 where it's better by more.
+- **They can shrink 16 times.** Once a document is migrated its old vector can become a small code
+  without losing quality, if the calibration is done in two steps.
 - **In one index that mixes real and translated vectors, the real ones are harder for HNSW to
   find** while there are few of them. I expected the opposite. It's almost all bge-small: with 5% of
-  FiQA migrated, HNSW finds 81% of the real vectors it should and 93% of the translated ones.
+  FiQA migrated, HNSW finds 81% of the real vectors it should and 93% of the translated ones. The
+  missing ones are cut off: no links lead to them from the query's other top results.
 
 ## Research questions
 
@@ -49,11 +57,12 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 | E2 | Does that hold on HNSW? | 08 | Done |
 | E3 | Does the re-embedding order matter? | 10 | Done |
 | E4 | Where should the calibration data come from? | 11 | Done |
-| E5 | Can a half-finished migration beat the straight line? | 12 | Code ready |
-| E6 | Does a migration need twice the memory? | 13 | Code ready |
-| Cost | Latency and memory of each strategy | 14 | Code ready |
-| RQ2 follow-up | Why does HNSW lose the native documents? | 15 | Code ready |
-| Scale | Quora (523k docs) and DBpedia (1M docs) | 12, 13, 14, 16 | Code ready |
+| E5 | Can a half-finished migration beat the straight line? | 12 | Done |
+| E6 | Does a migration need twice the memory? | 13 | Done |
+| E7 | Can the old model's weight be chosen instead of fixed? | 18 | Code ready |
+| Cost | Latency and memory of each strategy | 14 | Memory done, latency to be rerun |
+| RQ2 follow-up | Why does HNSW lose the native documents? | 15 | Done |
+| Scale | Quora (523k docs) and DBpedia (1M docs) | 12, 13, 14, 16, 18 | Code ready |
 
 `NOTES.md` is the lab notebook, with the predictions that were committed before running things.
 
@@ -92,6 +101,8 @@ uv run python scripts/12_run_e5.py                      # E5
 uv run python scripts/13_run_e6.py                      # E6
 uv run python scripts/14_cost.py                        # latency and memory
 uv run python scripts/15_mixed_index_diagnosis.py       # RQ2 follow-up
+uv run python scripts/02_embed.py --kinds log --models mpnet bge   # past queries again, for E7
+uv run python scripts/18_run_e7.py                      # E7
 
 # figures
 uv run python scripts/06_plot_e1.py
@@ -112,11 +123,11 @@ The same experiments on a switch many teams made: `text-embedding-ada-002` to
 set OPENROUTER_API_KEY=sk-or-...                        # CMD, only lasts for this window
 uv run python scripts/09_embed_api.py                   # dry run: prices and a cost estimate
 uv run python scripts/09_embed_api.py --go              # embeds, stops before --max-dollars (6 by default)
-uv run python scripts/09_embed_api.py --kinds log --models ada002 --go
+uv run python scripts/09_embed_api.py --kinds log --models ada002 te3small te3large --go
 uv run python scripts/05_run_e1.py --old-model ada002 --adapters procrustes
 ```
 
-`06`, `07`, `08` and `10` to `15` take `--old-model ada002` as well. Those results go to
+`06`, `07`, `08`, `10` to `15` and `18` take `--old-model ada002` as well. Those results go to
 `results/from_ada002/` and `figures/from_ada002/`. The key is read from the environment and never
 written to disk. An API model can change behind the same name, so the cached vectors (with their
 dates in `info.json`) are the record of what was measured.
@@ -126,9 +137,10 @@ dates in `info.json`) are the record of what was measured.
 ```bash
 uv run python scripts/01_download_data.py --datasets quora
 uv run python scripts/02_embed.py --datasets quora --models minilm bge
-uv run python scripts/02_embed.py --datasets quora --models minilm --kinds log
+uv run python scripts/02_embed.py --datasets quora --models minilm bge --kinds log
 uv run python scripts/12_run_e5.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
 uv run python scripts/13_run_e6.py --datasets quora --new-models bge --max-queries 2000 --tag quora
+uv run python scripts/18_run_e7.py --datasets quora --new-models bge --max-queries 2000 --seeds 1 --tag quora
 uv run python scripts/14_cost.py --dataset quora --max-queries 1000
 
 uv run python scripts/16_dbpedia_1m.py                  # 1M docs, ada-002 -> 3-large, 19 GB of downloads
@@ -289,6 +301,18 @@ so `dual_fused` ranks them by both scores (70% new, 30% old; the weight was fixe
 dataset, SQuAD). And documents that past queries used can go first, taking BEIR's train and dev
 queries as the query log. An order made from the test queries themselves shows the ceiling.
 
+Both work, in opposite situations. With every document re-embedded, 30% of the old model's score is
+better than the full rebuild on 8 of 12 pairs (significantly on 6, by 0.009 to 0.017) and
+significantly worse on FiQA to 3-large (−0.014). The popular-first order is significantly better than
+random on the two pairs with the biggest upgrade gain, FiQA to MPNet and FiQA to 3-large. There,
+95% of the rebuild's quality comes at *p* = 0.6 and 0.4 instead of 1.0 and 0.8.
+
+### E7: choosing the weight
+
+A fixed 30% is wrong for big upgrades, so E7 picks the weight on past queries with known answers
+(BEIR's train and dev labels), using only the documents migrated so far. It also runs the whole
+recipe: popular documents first, calibrated merging, then both models' scores with the chosen weight.
+
 ### E6: a migration without twice the memory
 
 Keeping every old vector until the end means two full sets of vectors. E6 swaps a document's old
@@ -298,12 +322,19 @@ than full vectors, so the calibration needs two steps: full precision to code, f
 documents, then code to new model, fitted on migrated ones. After the migration the codes get a
 second job: re-ranking the new index's top 100 with a bit of the old model's opinion.
 
+On FiQA, codes 16 times smaller cost at most 0.004 nDCG@10 at any stage. With a single calibration
+step, codes 32 times smaller lose 0.13 to 0.19 at *p* = 0.8.
+
 ### RQ2 follow-up: why native documents get lost
 
 HNSW moves along links and keeps the efSearch best documents it has seen. When it stops, it has
 checked the links of everything on that list, so a document it misses must be cut off: no path of
 links leads to it from the rest of the query's exact top efSearch (Hua et al., 2025). The follow-up
 applies that to a half-migrated index and counts how many native and translated documents are cut off.
+
+99.7% of the 4,305 documents HNSW missed were cut off. On FiQA with bge-small, at *p* = 0.05 and
+efSearch = 100, that's the case for 23% of the native documents in the top 10 and 10% of the
+translated ones. Neither vector length nor the number of incoming links explains the difference.
 
 ## Data and models
 
@@ -351,7 +382,7 @@ src/
   fusion.py          E5, E6: merging three searches, ranking with both models' scores
   compress.py        E6: small codes for the old vectors
 scripts/             one per step, numbered in the order they run
-tests/               113 tests, including one that corrupts the new vectors of unmigrated
+tests/               116 tests, including one that corrupts the new vectors of unmigrated
                      documents and checks that no strategy notices
 results/, figures/   what the scripts write
 NOTES.md             lab notebook: setup, predictions, outcomes

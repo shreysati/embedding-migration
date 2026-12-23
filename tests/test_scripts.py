@@ -1,4 +1,4 @@
-"""Runs scripts 12 to 17 from start to finish on small made-up data, and tests E6's compression pieces."""
+"""Runs scripts 12 to 18 from start to finish on small made-up data, and tests E6's compression pieces."""
 
 import importlib.util
 import json
@@ -52,7 +52,8 @@ def toy_beir(monkeypatch, mod, tmp_path, **size):
     """Point a script at toy data instead of a real dataset."""
     a, aq, b, bq, ids, qids, qrels = toy(**size)
     vecs = {("minilm", "docs"): a, ("minilm", "queries"): aq, ("bge", "docs"): b, ("bge", "queries"): bq,
-            ("minilm", "log"): a[len(aq):len(aq) + 40]}      # past queries that wanted other docs
+            ("minilm", "log"): a[len(aq):len(aq) + 40],      # past queries that wanted other docs
+            ("bge", "log"): b[len(aq):len(aq) + 40]}
 
     class Toy:
         name, doc_ids, query_ids, query_texts, log_ids = "toy", ids, qids, qids, [f"l{i}" for i in range(40)]
@@ -133,6 +134,33 @@ def test_e5_script_runs(tmp_path, monkeypatch, capsys):
     assert "smallest p from which" in capsys.readouterr().out
 
 
+def test_e7_script_runs_and_never_tunes_on_test_queries(tmp_path, monkeypatch, capsys):
+    mod = load_script("18_run_e7")
+    toy_beir(monkeypatch, mod, tmp_path, n_docs=900, n_q=40, d_a=16, d_b=32)
+    ds = mod.load_beir("toy")
+    seen = []
+    real = mod.ndcg_by_weight
+    monkeypatch.setattr(mod, "ndcg_by_weight", lambda *a: (seen.append((len(a[4]), list(a[6]))), real(*a))[1])
+    monkeypatch.setattr(mod, "load_log_labels", lambda ds: {f"l{i}": {ds.doc_ids[40 + i]: 1} for i in range(40)})
+    monkeypatch.setattr(sys, "argv", ["x", "--new-models", "bge", "--datasets", "toy", "--seeds", "2",
+                                      "--ps", "0", "0.1", "0.5", "1"])
+    mod.main()
+    assert seen[0] == (900, ds.query_ids)                       # the test set, only to score the choice
+    assert len(seen) == 4 and all(n == 180 and q and set(q) <= set(ds.log_ids) for n, q in seen[1:])
+    r = pd.read_csv(tmp_path / "e7_runs.csv").set_index(["order", "seed", "p", "strategy"])["ndcg@10"]
+    assert r["random", 0, 0.1, "tuned"] == pytest.approx(r["random", 0, 0.1, "dual_tail"])     # nothing chosen yet
+    ends = pd.read_csv(tmp_path / "e7_ends.csv").iloc[0]
+    assert r["demand", 0, 1.0, "tuned"] == pytest.approx(ends.tuned)
+    assert r["demand", 0, 1.0, "dual_tail"] == pytest.approx(ends.full_rebuild)
+    assert "how many labelled past queries" in capsys.readouterr().out
+
+
+def test_answers_are_limited_to_migrated_docs():
+    mod = load_script("18_run_e7")
+    labels = {"a": {"d1": 1, "d2": 1}, "b": {"d3": 1}}
+    assert mod.answers_in(labels, ["a", "b", "no labels"], {"d1", "d9"}) == {"a": {"d1": 1}}
+
+
 def test_paper_figures_from_toy_results(tmp_path, monkeypatch):
     for name, argv in (("12_run_e5", ["--seeds", "1", "--ps", "0", "0.4", "1"]), ("13_run_e6", ["--ps", "0.4"]),
                        ("15_mixed_index_diagnosis", ["--ps", "0.1", "0.5"])):
@@ -148,7 +176,7 @@ def test_paper_figures_from_toy_results(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["x"])
     figs.main()
     assert {f.stem for f in (tmp_path / "figures").iterdir()} == {"paper_both_models", "paper_memory",
-                                                                  "paper_reachability"}
+                                                                  "paper_reachability", "paper_when"}
 
 
 def test_e6_script_runs(tmp_path, monkeypatch, capsys):
@@ -308,7 +336,7 @@ def test_cost_script_runs(tmp_path, monkeypatch, capsys):
     assert q["dual_tail", 0.95] > q["stale", 0.0]                 # it's measuring the right thing
     mem = pd.read_csv(tmp_path / "memory_toy_minilm_bge.csv").set_index(["setup", "p"]).bytes_per_doc
     assert mem["old index only", 0.0] > 4 * 16 and mem["new index only", 1.0] > 4 * 32
-    keep, swap = (mem[label] for label in ("both indexes, old vectors kept", "both indexes, migrated ones as PQ2"))
-    assert swap[1.0] < keep[1.0] - 40 and swap[0.0] > keep[0.0]      # 64 bytes of floats become a 2-byte code
+    keep, swap = (mem[label] for label in ("both indexes, old vectors kept", "both indexes, migrated ones as PQ4"))
+    assert swap[1.0] < keep[1.0] - 40 and swap[0.0] > keep[0.0]      # 64 bytes of floats become a 4-byte code
     assert "missing results 0.000" in capsys.readouterr().out
     assert json.dumps(sorted(set(cost.searches))) == "[1, 2, 3]"

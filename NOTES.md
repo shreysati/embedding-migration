@@ -246,3 +246,48 @@ RQ2 follow-up:
    twice as often as translated ones on all three bge pairs.
 Quora, 523k docs, MiniLM -> bge, 2,000 queries:
 10. dual_tail within 0.01 of the straight line at every stage, dual_rrf below the old index at every stage.
+
+## 2026-12-22: E5, E6 and RQ2 follow-up results
+Shared rows match E4 exactly (864 rows per migration, max difference 0). All 18 baselines match the
+published scores within 0.2 points.
+
+How the predictions did:
+1. Wrong. Both models' scores beat the full rebuild on 8 of 12 pairs, not 10. Significantly better on
+   6, significantly worse on 1 (FiQA -> 3-large, -0.014).
+2. Wrong. dual_fused beats dual_tail in AUC on 8 of 12, not 10.
+3. Wrong. On the small-gain pairs it caught the rebuild by p = 0.6 on 2 of 5, not 4.
+4. Half right. The demand order helped dual_tail significantly on 2 of 12. But on FiQA, not NFCorpus.
+5. Wrong. dual_tail_unpaired is significantly worse than dual_tail on 6 of 12, not 8 (below it on all 12).
+6. Right. Two lines, 16x codes: at most about 0.004 below full precision at every stage.
+7. Right, on 4 of 4. One line, 32x: 0.13 to 0.19 below at p = 0.8.
+8. Wrong. Re-ranking with 32x codes is above the rebuild on 2 of 4 and not significantly.
+9. Right. 99.7% of the 4,305 docs HNSW missed were cut off. At p = 0.05 native docs are cut off
+   more than twice as often as translated ones on all three bge pairs.
+10. Quora: not run yet.
+
+What I take from it:
+- The SQuAD pilot was too optimistic, as feared. Whether the old model's scores help depends on how
+  much better the new one is: above the rebuild on 7 of 7 pairs where the upgrade gains up to 0.035,
+  and on 1 of 5 where it gains more.
+- The demand order is the opposite case. It's worth most when the upgrade is big. FiQA -> 3-large:
+  84% of the gain is back with 40% re-embedded (38% with a random order). FiQA -> MPNet: 75% against 37%.
+  So for RQ3: the order can matter a lot, just not the coverage order I started with.
+- Careful with the demand order early on: on FiQA -> bge, dual_tail is 0.011 below the old index at
+  p = 0.05 and 0.1.
+- Codes: 16x is the smallest size that costs next to nothing. At 32x about two thirds of the benefit after
+  the migration is gone.
+- About 13 of the 4,305 misses weren't cut off. My guess, not checked: those searches never got to the main
+  part of the query's neighbourhood.
+- 14_cost.py was run while I was using the PC, so its latencies don't count. (At p = 0.05 the new index
+  took longer than at p = 0.2, although it's smaller.) Memory and nDCG don't depend on that.
+
+## 2026-12-22: E7 predictions (before running)
+E7 picks the old model's weight on past queries with known answers, using only the 20% migrated so far,
+and puts it together with the demand order. I came up with it after seeing E5 on the same test queries,
+so Quora, which I haven't touched, is the real check.
+11. Everything re-embedded: the tuned weight is never significantly below the full rebuild on the 12
+    pairs, and above it on at least 9.
+12. It picks 0 or 0.1 on FiQA -> MPNet and FiQA -> 3-large.
+13. The whole recipe has a higher AUC than dual_tail with a random order on at least 10 of 12 pairs.
+14. Quora: the tuned weight is above the full rebuild, and the recipe's AUC is above dual_tail with a
+    random order.
