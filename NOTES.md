@@ -326,13 +326,13 @@ What I take from it:
 - Weaviate's RRF loses 36% on Quora, mine 20%. Probably because of ties. The best doc of the old index and
   the best doc of the new one have the same RRF score, and nothing says which goes first. Mine stayed tied,
   so pytrec_eval broke them by doc id, which is as good as random.
-- It matters a lot. SQuAD (my pilot data), MiniLM -> bge, p = 0.05, compared with the old index: old list
-  first -7%, by doc id -20%, new list first -34%.
+- It matters a lot. SQuAD (the pilot data, run by Claude in its sandbox again), MiniLM -> bge, p = 0.05,
+  compared with the old index: old list first -7%, by doc id -20%, new list first -34%.
 - So part of "RRF is up to 0.17 below the old index" is bad luck with ties, in all of E1 to E7. The fair
   comparison is RRF at its best: ties go to the bigger side. 19_rrf_ties.py runs it on all pairs.
 - On SQuAD, RRF at its best is still significantly below dual_tail at 18 of 18 stages.
 
-Two fixes for the early dip that I tried on SQuAD and dropped:
+Two fixes for the early dip, tried on SQuAD in the same sandbox and dropped:
 - 5% random docs first, then popular ones, line fitted on the random ones only. Worse at most stages: 1,048
   docs are too few to show what the top of the ranking looks like.
 - Weighting migrated docs by one over their chance of being migrated. Migrated docs' share of the top 10
@@ -348,3 +348,52 @@ Cautious weight (the smallest one within one standard error of the best):
 18. With 50 labelled queries, at most 20% of draws lose more than 0.005 on any pair (picking the best one:
     42% at worst).
 After this I stop running things and write the paper.
+
+## 2026-12-23: the last runs
+RRF by doc id gives the same per-query scores as before (all 103,512, max difference 0).
+
+How the predictions did:
+15. Right. RRF at its best is never better than dual_tail, and significantly worse at 72 of 72 stages.
+16. Right. Below the old index at 64 of 72 stages, significantly at 49. Significantly above at 4: FiQA ->
+    MPNet and FiQA -> 3-large at p = 0.6 and 0.8.
+17. Right, just. With the new list first, RRF is 33.4% below the old index on Quora. So who wins ties
+    explains most of Weaviate's 36%.
+18. Right. 10% of draws at worst (SciFact -> 3-large), against 42% when the best weight is taken.
+
+What I take from it:
+- RRF loses less than I had it down for: up to 0.086 below the old index, not 0.17. But it's below
+  dual_tail everywhere, 0.045 on average, and never gets to 95% of the rebuild before p = 1. Every
+  comparison with RRF in the paper should be with RRF at its best.
+- The cautious weight is the one to recommend. With all the labels it does at least as well as the full
+  rebuild on all 13 pairs (+0.0078 on average, against +0.0069 for the best weight), and it picks 0 on all
+  three -> 3-large pairs.
+- Encoding a query on the CPU: MiniLM 8.5 ms, bge-small 17.0 ms, MPNet 42.5 ms. The extra searches take about
+  1 ms, so running a second model is what costs.
+- No more experiments. Next is the paper.
+
+## 2026-12-23: for the paper, from results I already had
+21_paper_numbers.py prints every number in the paper and the file it comes from. New ones:
+- Single queries: the full rebuild gives 32% of the queries a better nDCG@10 than the old index and 19% a
+  worse one (mean of 13 pairs). The recipe: 26% and 13% with 40% re-embedded, 32% and 14% at the end. So the
+  old model's opinion saves some of the queries the new model would have hurt.
+- Recall@100 can't depend on RRF's ties (it's always 50 docs from each list), and RRF is still below the
+  old index at 49 of 72 stages. dual_sized does well there: within 0.012 of the line. So if a re-ranker
+  takes over the top 100, merging by rank can be enough, as long as the list sizes are counted in.
+- The example in the introduction is from the SQuAD pilot. Best paragraph per question, median score: MiniLM
+  0.62, bge 0.73. Random paragraph, mean score: 0.02 and 0.40.
+- On Quora dual_tail is a little below the old index up to p = 0.4, by 0.0044 at most. Not significant after
+  Holm, but two of the six raw p-values are 0.03. One more reason to wait until 20% is done.
+
+## 2026-12-23: checking the paper
+Claude compared the draft with what 21_paper_numbers.py prints on my machine: 110 numbers in 73 places, all the
+same. The RRF ones had been copied from output with three decimals, and they hold too.
+Two things in the draft were wrong anyway, and are fixed:
+- It said that all experiments ran on my computer. The SQuAD pilots didn't, Claude ran those in its sandbox.
+  The AI statement says so now.
+- "16 times smaller" meant the code alone, but "28 times smaller" included PQ's codebook. Counted the same way
+  it's 16 and 32.
+The example on the first page (0.62 against 0.73) was from the SQuAD pilot too. 22_score_scales.py measures the
+same thing on my own datasets, and one of those took its place: ada-002 -> 3-large on FiQA. A random document
+scores 0.72 on average with ada-002, and the best match 0.64 in the median with 3-large. So without a
+calibration, an average document that isn't migrated yet beats the best one that is. It's the same on SciFact
+(0.73 and 0.62) and NFCorpus (0.72 and 0.50).

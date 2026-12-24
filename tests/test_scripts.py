@@ -1,9 +1,10 @@
-"""Runs scripts 12 to 20 from start to finish on small made-up data, and tests E6's compression pieces."""
+"""Runs scripts 12 to 22 from start to finish on small made-up data, and tests E6's compression pieces."""
 
 import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -426,3 +427,46 @@ def test_cost_script_runs(tmp_path, monkeypatch, capsys):
     assert swap[1.0] < keep[1.0] - 40 and swap[0.0] > keep[0.0]      # 64 bytes of floats become a 4-byte code
     assert "missing results 0.000" in capsys.readouterr().out
     assert json.dumps(sorted(set(cost.searches))) == "[1, 2, 3]"
+
+
+def test_counting_queries_that_get_better_or_worse(tmp_path, monkeypatch, capsys):
+    mod = load_script("21_paper_numbers")
+    scores = {"q1": (0.2, 0.9), "q2": (0.5, 0.5), "q3": (0.8, 0.1), "q4": (0.0, 0.3)}     # old index, new
+    rows = [("fiqa", "te3large", order, 0, p, strategy, q, new if p == 1 else old)
+            for order, strategy in (("random", "dual_tail"), ("demand", "tuned"))
+            for p in (0.0, 0.4, 1.0) for q, (old, new) in scores.items()]
+    t = pd.DataFrame(rows, columns=["dataset", "new_model", "order", "seed", "p", "strategy", "query_id", "ndcg@10"])
+    monkeypatch.setattr(mod, "results_dir", lambda old="minilm": tmp_path / old)
+    (tmp_path / "ada002").mkdir()
+    (tmp_path / "minilm").mkdir()
+    t.to_csv(tmp_path / "ada002" / "e7_per_query.csv.gz", index=False)
+    t.assign(dataset="quora", new_model="bge").to_csv(tmp_path / "minilm" / "e7_quora_per_query.csv.gz", index=False)
+    mod.single_queries()
+    out = capsys.readouterr().out
+    assert "full rebuild: 50% better, 25% worse (mean of 2 pairs)" in out      # q1 and q4 up, q3 down
+    assert "recipe, p = 0.4: 0% better, 0% worse" in out
+
+
+def test_score_scales(tmp_path, monkeypatch, capsys):
+    mod = load_script("22_score_scales")
+    docs = np.array([[1, 0], [0, 1], [0.6, 0.8]], dtype=np.float32)
+    queries = np.array([[1, 0], [0, 1]], dtype=np.float32)            # they score 1, 0, 0.6 and 0, 1, 0.8
+    got = mod.describe(docs, queries, [[0, 2], [2]])                  # best relevant ones: 1 and 0.8
+    assert got["top_doc"] == 1 and got["top_relevant"] == pytest.approx(0.9)
+    assert got["random_doc"] == pytest.approx(3.4 / 6)
+    assert got["above_0.5"] == pytest.approx(4 / 6)
+    assert mod.describe(docs, queries, [[0], []])["top_relevant"] == 1       # a query with no relevant doc is skipped
+
+    a, aq, b, bq, ids, qids, qrels = toy(n_docs=300, n_q=20, d_a=16, d_b=32)
+    vecs = {("minilm", "docs"): a, ("minilm", "queries"): aq, ("bge", "docs"): b, ("bge", "queries"): bq}
+    ds = SimpleNamespace(doc_ids=ids, query_ids=qids, qrels=qrels)
+    monkeypatch.setattr(mod, "load_beir", lambda name: ds)
+    monkeypatch.setattr(mod, "is_cached", lambda name, key, kind: (key, kind) in vecs)
+    monkeypatch.setattr(mod, "get_embeddings", lambda ds, key, kind: (vecs[key, kind], None))
+    monkeypatch.setattr(mod, "RESULTS_DIR", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["x", "--datasets", "toy"])
+    mod.main()
+    t = pd.read_csv(tmp_path / "score_scales.csv").set_index("model")
+    assert sorted(t.index) == ["bge", "minilm"] and (t.top_doc >= t.top_relevant).all()
+    assert (t.top_relevant > t.random_doc).all()
+    assert "skip mpnet/toy" in capsys.readouterr().out

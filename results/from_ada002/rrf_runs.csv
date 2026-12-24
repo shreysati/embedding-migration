@@ -1,0 +1,325 @@
+dataset,new_model,seed,p,first,ndcg@10
+scifact,te3small,0,0.05,doc id,0.5548622545230153
+scifact,te3small,0,0.05,old,0.6754933804479034
+scifact,te3small,0,0.05,new,0.4841585339596428
+scifact,te3large,0,0.05,doc id,0.5612244830359019
+scifact,te3large,0,0.05,old,0.6761608910995637
+scifact,te3large,0,0.05,new,0.48582520062630946
+scifact,te3small,0,0.1,doc id,0.565665507646722
+scifact,te3small,0,0.1,old,0.6695404244642315
+scifact,te3small,0,0.1,new,0.5037364190240597
+scifact,te3large,0,0.1,doc id,0.5770421172845057
+scifact,te3large,0,0.1,old,0.6704561663524429
+scifact,te3large,0,0.1,new,0.5057802429999446
+scifact,te3small,0,0.2,doc id,0.6012670890246388
+scifact,te3small,0,0.2,old,0.6694297190168919
+scifact,te3small,0,0.2,new,0.5474074430213361
+scifact,te3large,0,0.2,doc id,0.604137002548193
+scifact,te3large,0,0.2,old,0.6704399719993426
+scifact,te3large,0,0.2,new,0.5495791343463992
+scifact,te3small,0,0.4,doc id,0.6171740346960836
+scifact,te3small,0,0.4,old,0.6533290409397868
+scifact,te3small,0,0.4,new,0.60492010457275
+scifact,te3large,0,0.4,doc id,0.6123978699219257
+scifact,te3large,0,0.4,old,0.6578748528507562
+scifact,te3large,0,0.4,new,0.6125845542244875
+scifact,te3small,0,0.6,doc id,0.6149370173961897
+scifact,te3small,0,0.6,old,0.6075588313927072
+scifact,te3small,0,0.6,new,0.647674519285662
+scifact,te3large,0,0.6,doc id,0.6217469066242719
+scifact,te3large,0,0.6,old,0.6211237245449521
+scifact,te3large,0,0.6,new,0.6735101655338567
+scifact,te3small,0,0.8,doc id,0.5913424451266331
+scifact,te3small,0,0.8,old,0.5562549755445715
+scifact,te3small,0,0.8,new,0.6640087115007043
+scifact,te3large,0,0.8,doc id,0.6142445476182695
+scifact,te3large,0,0.8,old,0.5778767360602942
+scifact,te3large,0,0.8,new,0.7006406617208533
+scifact,te3small,1,0.05,doc id,0.5541062926215345
+scifact,te3small,1,0.05,old,0.6718438492004724
+scifact,te3small,1,0.05,new,0.46748377252469214
+scifact,te3large,1,0.05,doc id,0.5601321131403981
+scifact,te3large,1,0.05,old,0.6725425609353073
+scifact,te3large,1,0.05,new,0.46891234417797845
+scifact,te3small,1,0.1,doc id,0.5683566704677645
+scifact,te3small,1,0.1,old,0.6784997527311273
+scifact,te3small,1,0.1,new,0.4867336260648608
+scifact,te3large,1,0.1,doc id,0.5668184590292799
+scifact,te3large,1,0.1,old,0.6787124691547091
+scifact,te3large,1,0.1,new,0.4860888713861366
+scifact,te3small,1,0.2,doc id,0.5798533899997854
+scifact,te3small,1,0.2,old,0.6575155212931111
+scifact,te3small,1,0.2,new,0.5366162013342254
+scifact,te3large,1,0.2,doc id,0.5872533429907668
+scifact,te3large,1,0.2,old,0.6575542622141222
+scifact,te3large,1,0.2,new,0.5375540020587535
+scifact,te3small,1,0.4,doc id,0.6078352583506386
+scifact,te3small,1,0.4,old,0.6454131418463634
+scifact,te3small,1,0.4,new,0.596712783188361
+scifact,te3large,1,0.4,doc id,0.5997907207903701
+scifact,te3large,1,0.4,old,0.6441854772832027
+scifact,te3large,1,0.4,new,0.5958447605566765
+scifact,te3small,1,0.6,doc id,0.6141625722870507
+scifact,te3small,1,0.6,old,0.6109121888411465
+scifact,te3small,1,0.6,new,0.6464805473285988
+scifact,te3large,1,0.6,doc id,0.6297379787017646
+scifact,te3large,1,0.6,old,0.6161370701324692
+scifact,te3large,1,0.6,new,0.6577855977335318
+scifact,te3small,1,0.8,doc id,0.5909938231109931
+scifact,te3small,1,0.8,old,0.5380424274577995
+scifact,te3small,1,0.8,new,0.6886413812779678
+scifact,te3large,1,0.8,doc id,0.6113769829796568
+scifact,te3large,1,0.8,old,0.5518987912598343
+scifact,te3large,1,0.8,new,0.7148047652514955
+scifact,te3small,2,0.05,doc id,0.5687909642752771
+scifact,te3small,2,0.05,old,0.6800173509532776
+scifact,te3small,2,0.05,new,0.48184936886125335
+scifact,te3large,2,0.05,doc id,0.5622811026736244
+scifact,te3large,2,0.05,old,0.6800173509532776
+scifact,te3large,2,0.05,new,0.48184936886125335
+scifact,te3small,2,0.1,doc id,0.5844021907240251
+scifact,te3small,2,0.1,old,0.6870811831557492
+scifact,te3small,2,0.1,new,0.5110562730930112
+scifact,te3large,2,0.1,doc id,0.5889907612935755
+scifact,te3large,2,0.1,old,0.6898417958530785
+scifact,te3large,2,0.1,new,0.5157886757235052
+scifact,te3small,2,0.2,doc id,0.5973884207016619
+scifact,te3small,2,0.2,old,0.6702407128037285
+scifact,te3small,2,0.2,new,0.5420640405769014
+scifact,te3large,2,0.2,doc id,0.6063457082527592
+scifact,te3large,2,0.2,old,0.6798540934597347
+scifact,te3large,2,0.2,new,0.5575510733256929
+scifact,te3small,2,0.4,doc id,0.5979570074004791
+scifact,te3small,2,0.4,old,0.628872903706584
+scifact,te3small,2,0.4,new,0.593945322148682
+scifact,te3large,2,0.4,doc id,0.6133412791641143
+scifact,te3large,2,0.4,old,0.6411695602849314
+scifact,te3large,2,0.4,new,0.6142822144861065
+scifact,te3small,2,0.6,doc id,0.6138178723528432
+scifact,te3small,2,0.6,old,0.6027763985980963
+scifact,te3small,2,0.6,new,0.6338581906190565
+scifact,te3large,2,0.6,doc id,0.6365104281629964
+scifact,te3large,2,0.6,old,0.6167377042247618
+scifact,te3large,2,0.6,new,0.6552597672501531
+scifact,te3small,2,0.8,doc id,0.5847458885040046
+scifact,te3small,2,0.8,old,0.5429757188791317
+scifact,te3small,2,0.8,new,0.6541413286198385
+scifact,te3large,2,0.8,doc id,0.6158879015254589
+scifact,te3large,2,0.8,old,0.5588062706298519
+scifact,te3large,2,0.8,new,0.6818644620319455
+nfcorpus,te3small,0,0.05,doc id,0.2851467344364046
+nfcorpus,te3small,0,0.05,old,0.3070235169326156
+nfcorpus,te3small,0,0.05,new,0.2574564316601893
+nfcorpus,te3large,0,0.05,doc id,0.2914225982553769
+nfcorpus,te3large,0,0.05,old,0.3130015941572911
+nfcorpus,te3large,0,0.05,new,0.2655997379682979
+nfcorpus,te3small,0,0.1,doc id,0.30184708486100675
+nfcorpus,te3small,0,0.1,old,0.3223737435470353
+nfcorpus,te3small,0,0.1,new,0.28225281293781335
+nfcorpus,te3large,0,0.1,doc id,0.3154827438130824
+nfcorpus,te3large,0,0.1,old,0.3307619016239509
+nfcorpus,te3large,0,0.1,new,0.2929286418294035
+nfcorpus,te3small,0,0.2,doc id,0.3331114053282284
+nfcorpus,te3small,0,0.2,old,0.3443428188279319
+nfcorpus,te3small,0,0.2,new,0.31927291988893813
+nfcorpus,te3large,0,0.2,doc id,0.34886120798767933
+nfcorpus,te3large,0,0.2,old,0.35319833987389554
+nfcorpus,te3large,0,0.2,new,0.33132652022513126
+nfcorpus,te3small,0,0.4,doc id,0.3558147682298948
+nfcorpus,te3small,0,0.4,old,0.357594631721355
+nfcorpus,te3small,0,0.4,new,0.3464003239309986
+nfcorpus,te3large,0,0.4,doc id,0.3763237081930076
+nfcorpus,te3large,0,0.4,old,0.3721763547853962
+nfcorpus,te3large,0,0.4,new,0.3664888610476493
+nfcorpus,te3small,0,0.6,doc id,0.35475688242318293
+nfcorpus,te3small,0,0.6,old,0.3477026859895632
+nfcorpus,te3small,0,0.6,new,0.35589677318866325
+nfcorpus,te3large,0,0.6,doc id,0.3727028201023739
+nfcorpus,te3large,0,0.6,old,0.3639998572513001
+nfcorpus,te3large,0,0.6,new,0.3775829435804469
+nfcorpus,te3small,0,0.8,doc id,0.3403957389640103
+nfcorpus,te3small,0,0.8,old,0.3243871841284485
+nfcorpus,te3small,0,0.8,new,0.3508795697568195
+nfcorpus,te3large,0,0.8,doc id,0.3599970928358049
+nfcorpus,te3large,0,0.8,old,0.3421460721059498
+nfcorpus,te3large,0,0.8,new,0.37225311447582404
+nfcorpus,te3small,1,0.05,doc id,0.28975241169777166
+nfcorpus,te3small,1,0.05,old,0.30570237133944
+nfcorpus,te3small,1,0.05,new,0.26531411389304993
+nfcorpus,te3large,1,0.05,doc id,0.29864658625804247
+nfcorpus,te3large,1,0.05,old,0.3091438389341237
+nfcorpus,te3large,1,0.05,new,0.2702932029575286
+nfcorpus,te3small,1,0.1,doc id,0.3106996326098738
+nfcorpus,te3small,1,0.1,old,0.3226224503628259
+nfcorpus,te3small,1,0.1,new,0.2905698209778294
+nfcorpus,te3large,1,0.1,doc id,0.32422690978510565
+nfcorpus,te3large,1,0.1,old,0.33021524890076204
+nfcorpus,te3large,1,0.1,new,0.30068705462704015
+nfcorpus,te3small,1,0.2,doc id,0.33689804989766237
+nfcorpus,te3small,1,0.2,old,0.3441293629583376
+nfcorpus,te3small,1,0.2,new,0.32113151432374176
+nfcorpus,te3large,1,0.2,doc id,0.3539692634833553
+nfcorpus,te3large,1,0.2,old,0.35555070050338317
+nfcorpus,te3large,1,0.2,new,0.3362599494942256
+nfcorpus,te3small,1,0.4,doc id,0.35826926904841433
+nfcorpus,te3small,1,0.4,old,0.3576559404844488
+nfcorpus,te3small,1,0.4,new,0.3492832446113303
+nfcorpus,te3large,1,0.4,doc id,0.3776738029619724
+nfcorpus,te3large,1,0.4,old,0.3735915575188036
+nfcorpus,te3large,1,0.4,new,0.3709029469094772
+nfcorpus,te3small,1,0.6,doc id,0.35664492505153694
+nfcorpus,te3small,1,0.6,old,0.34957692847906185
+nfcorpus,te3small,1,0.6,new,0.35670844959286857
+nfcorpus,te3large,1,0.6,doc id,0.3759682854518171
+nfcorpus,te3large,1,0.6,old,0.36516773820793025
+nfcorpus,te3large,1,0.6,new,0.3770113148846672
+nfcorpus,te3small,1,0.8,doc id,0.34200317702771776
+nfcorpus,te3small,1,0.8,old,0.31781501718953525
+nfcorpus,te3small,1,0.8,new,0.34871890278494944
+nfcorpus,te3large,1,0.8,doc id,0.3569356669164509
+nfcorpus,te3large,1,0.8,old,0.33058222198903453
+nfcorpus,te3large,1,0.8,new,0.36517263540982403
+nfcorpus,te3small,2,0.05,doc id,0.28805119341134827
+nfcorpus,te3small,2,0.05,old,0.30906292682562364
+nfcorpus,te3small,2,0.05,new,0.2597311740912274
+nfcorpus,te3large,2,0.05,doc id,0.2951721755949466
+nfcorpus,te3large,2,0.05,old,0.31433474667406147
+nfcorpus,te3large,2,0.05,new,0.2677942761447519
+nfcorpus,te3small,2,0.1,doc id,0.3111554857944378
+nfcorpus,te3small,2,0.1,old,0.32565593061044396
+nfcorpus,te3small,2,0.1,new,0.28551556046979953
+nfcorpus,te3large,2,0.1,doc id,0.31885892201051413
+nfcorpus,te3large,2,0.1,old,0.33211623957230574
+nfcorpus,te3large,2,0.1,new,0.29422361901604605
+nfcorpus,te3small,2,0.2,doc id,0.3348680441357685
+nfcorpus,te3small,2,0.2,old,0.3471943131838021
+nfcorpus,te3small,2,0.2,new,0.31779219291259414
+nfcorpus,te3large,2,0.2,doc id,0.3471260982121833
+nfcorpus,te3large,2,0.2,old,0.35782352872571965
+nfcorpus,te3large,2,0.2,new,0.3316799539110359
+nfcorpus,te3small,2,0.4,doc id,0.35544851022906243
+nfcorpus,te3small,2,0.4,old,0.3566275485500437
+nfcorpus,te3small,2,0.4,new,0.35022471780785347
+nfcorpus,te3large,2,0.4,doc id,0.37372437639370504
+nfcorpus,te3large,2,0.4,old,0.3720963106292073
+nfcorpus,te3large,2,0.4,new,0.3684078630507666
+nfcorpus,te3small,2,0.6,doc id,0.36055034253564144
+nfcorpus,te3small,2,0.6,old,0.35232907499517635
+nfcorpus,te3small,2,0.6,new,0.3606215964528854
+nfcorpus,te3large,2,0.6,doc id,0.38357596217855944
+nfcorpus,te3large,2,0.6,old,0.36916138133961035
+nfcorpus,te3large,2,0.6,new,0.3816925215123393
+nfcorpus,te3small,2,0.8,doc id,0.34100656456260814
+nfcorpus,te3small,2,0.8,old,0.31909299673101477
+nfcorpus,te3small,2,0.8,new,0.3485938128161159
+nfcorpus,te3large,2,0.8,doc id,0.3638780207272729
+nfcorpus,te3large,2,0.8,old,0.3360510050858853
+nfcorpus,te3large,2,0.8,new,0.36962053048819876
+fiqa,te3small,0,0.05,doc id,0.3464656535145075
+fiqa,te3small,0,0.05,old,0.39241495642630514
+fiqa,te3small,0,0.05,new,0.303363876502029
+fiqa,te3large,0,0.05,doc id,0.35351433768881785
+fiqa,te3large,0,0.05,old,0.39570382515471725
+fiqa,te3large,0,0.05,new,0.30795434199359295
+fiqa,te3small,0,0.1,doc id,0.36047413426479774
+fiqa,te3small,0,0.1,old,0.40302594029903593
+fiqa,te3small,0,0.1,new,0.3226077322278108
+fiqa,te3large,0,0.1,doc id,0.377329395518621
+fiqa,te3large,0,0.1,old,0.41286539962894564
+fiqa,te3large,0,0.1,new,0.3382742522261324
+fiqa,te3small,0,0.2,doc id,0.3754513449284653
+fiqa,te3small,0,0.2,old,0.4040750707669394
+fiqa,te3small,0,0.2,new,0.35215706530207147
+fiqa,te3large,0,0.2,doc id,0.398681699325583
+fiqa,te3large,0,0.2,old,0.42109022002005686
+fiqa,te3large,0,0.2,new,0.37744692747132536
+fiqa,te3small,0,0.4,doc id,0.3940466709778402
+fiqa,te3small,0,0.4,old,0.4026607345663649
+fiqa,te3small,0,0.4,new,0.3861089039639242
+fiqa,te3large,0,0.4,doc id,0.43540713167902173
+fiqa,te3large,0,0.4,old,0.437620946800973
+fiqa,te3large,0,0.4,new,0.4342460719870162
+fiqa,te3small,0,0.6,doc id,0.40425638097405203
+fiqa,te3small,0,0.6,old,0.39773748347861076
+fiqa,te3small,0,0.6,new,0.412555406296846
+fiqa,te3large,0,0.6,doc id,0.45309334357156233
+fiqa,te3large,0,0.6,old,0.44025575301615877
+fiqa,te3large,0,0.6,new,0.47232686111031796
+fiqa,te3small,0,0.8,doc id,0.37809253279449073
+fiqa,te3small,0,0.8,old,0.35211936343648703
+fiqa,te3small,0,0.8,new,0.40976286432834547
+fiqa,te3large,0,0.8,doc id,0.4457643055510793
+fiqa,te3large,0,0.8,old,0.4054595948328757
+fiqa,te3large,0,0.8,new,0.48705800594470783
+fiqa,te3small,1,0.05,doc id,0.35214365078954646
+fiqa,te3small,1,0.05,old,0.3968504978349635
+fiqa,te3small,1,0.05,new,0.30143314971427176
+fiqa,te3large,1,0.05,doc id,0.3485336637872987
+fiqa,te3large,1,0.05,old,0.3990727200905417
+fiqa,te3large,1,0.05,new,0.3053195614272353
+fiqa,te3small,1,0.1,doc id,0.36458760184039984
+fiqa,te3small,1,0.1,old,0.4063239217394165
+fiqa,te3small,1,0.1,new,0.3262789218599123
+fiqa,te3large,1,0.1,doc id,0.3741916986324329
+fiqa,te3large,1,0.1,old,0.4139446492070961
+fiqa,te3large,1,0.1,new,0.3378763978393752
+fiqa,te3small,1,0.2,doc id,0.3878875924292324
+fiqa,te3small,1,0.2,old,0.4146632626755206
+fiqa,te3small,1,0.2,new,0.3604889609941986
+fiqa,te3large,1,0.2,doc id,0.40320318931065946
+fiqa,te3large,1,0.2,old,0.42849110009519287
+fiqa,te3large,1,0.2,new,0.37830625318260225
+fiqa,te3small,1,0.4,doc id,0.3991729186277116
+fiqa,te3small,1,0.4,old,0.40922753709287657
+fiqa,te3small,1,0.4,new,0.3904123346074019
+fiqa,te3large,1,0.4,doc id,0.43879394193313365
+fiqa,te3large,1,0.4,old,0.44236889390091233
+fiqa,te3large,1,0.4,new,0.43674716510522427
+fiqa,te3small,1,0.6,doc id,0.40026582976350256
+fiqa,te3small,1,0.6,old,0.39214654897275775
+fiqa,te3small,1,0.6,new,0.4095475985516832
+fiqa,te3large,1,0.6,doc id,0.44904449970612653
+fiqa,te3large,1,0.6,old,0.43191425196369493
+fiqa,te3large,1,0.6,new,0.4644394705178435
+fiqa,te3small,1,0.8,doc id,0.3821479523944868
+fiqa,te3small,1,0.8,old,0.3531445120818656
+fiqa,te3small,1,0.8,new,0.41260199674757864
+fiqa,te3large,1,0.8,doc id,0.443649982723408
+fiqa,te3large,1,0.8,old,0.4005963549564064
+fiqa,te3large,1,0.8,new,0.4802531517479795
+fiqa,te3small,2,0.05,doc id,0.3409504970012577
+fiqa,te3small,2,0.05,old,0.3844889507681275
+fiqa,te3small,2,0.05,new,0.2952671644409804
+fiqa,te3large,2,0.05,doc id,0.3497720921598308
+fiqa,te3large,2,0.05,old,0.3897012304588463
+fiqa,te3large,2,0.05,new,0.3029233606709024
+fiqa,te3small,2,0.1,doc id,0.3600680086317576
+fiqa,te3small,2,0.1,old,0.3970347219478066
+fiqa,te3small,2,0.1,new,0.31866201438038644
+fiqa,te3large,2,0.1,doc id,0.3728996956902918
+fiqa,te3large,2,0.1,old,0.40603743914322316
+fiqa,te3large,2,0.1,new,0.3324063465753065
+fiqa,te3small,2,0.2,doc id,0.3844349052617361
+fiqa,te3small,2,0.2,old,0.4046502447378016
+fiqa,te3small,2,0.2,new,0.3585095935513878
+fiqa,te3large,2,0.2,doc id,0.4030543847557994
+fiqa,te3large,2,0.2,old,0.42165641903825274
+fiqa,te3large,2,0.2,new,0.38353058042283583
+fiqa,te3small,2,0.4,doc id,0.3964593297569361
+fiqa,te3small,2,0.4,old,0.40580621080481544
+fiqa,te3small,2,0.4,new,0.38893693094183485
+fiqa,te3large,2,0.4,doc id,0.43894330677284155
+fiqa,te3large,2,0.4,old,0.4385225279297905
+fiqa,te3large,2,0.4,new,0.43749436510519457
+fiqa,te3small,2,0.6,doc id,0.3970152368743571
+fiqa,te3small,2,0.6,old,0.38824573637335946
+fiqa,te3small,2,0.6,new,0.4098154501711825
+fiqa,te3large,2,0.6,doc id,0.45586088659779794
+fiqa,te3large,2,0.6,old,0.4337527077050017
+fiqa,te3large,2,0.6,new,0.474774691885443
+fiqa,te3small,2,0.8,doc id,0.3897254943223117
+fiqa,te3small,2,0.8,old,0.36104192688008246
+fiqa,te3small,2,0.8,new,0.41716543492332725
+fiqa,te3large,2,0.8,doc id,0.4461703015209198
+fiqa,te3large,2,0.8,old,0.40525732942908804
+fiqa,te3large,2,0.8,new,0.479349981276283

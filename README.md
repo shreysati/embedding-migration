@@ -4,9 +4,10 @@ How do you keep vector search good while the documents are still being re-embedd
 
 When a vector database switches embedding models, every document has to be re-embedded and the
 index rebuilt. On a big collection that takes days. Until it's done, some documents have new
-vectors, the rest only have old ones, and scores from the two models can't be compared. This
-project measures what to do in the meantime, on 13 migrations: three BEIR datasets with two old
-models and two upgrades each, and Quora with 523,000 documents.
+vectors, the rest only have old ones, and scores from the two models can't be compared. On FiQA, a
+random document scores 0.72 on average with `text-embedding-ada-002`, and the best match for a question
+only 0.64 with `text-embedding-3-large`. This project measures what to do in the meantime, on 13 migrations:
+three BEIR datasets with two old models and two upgrades each, and Quora with 523,000 documents.
 
 Course project for CSC2508.
 
@@ -20,8 +21,8 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 - **Reciprocal rank fusion is the wrong way to merge the two indexes.** Keeping an old and a new
   index and merging them with RRF is a common default. But no document is in both lists, so RRF just
   alternates between them, and half of every top 10 comes from the migrated documents even when
-  they're 5% of the corpus. It scored below the old index alone at 65 of the 72 mid-migration
-  stages. How far below depends on which list wins ties, see [E1](#e1-serving-strategies-exact-search).
+  they're 5% of the corpus. Even with ties broken in its favor it's below the old index alone at 64 of
+  the 72 mid-migration stages, and below a calibrated merge at all 72.
 - **Merging by calibrated scores puts you on a straight line.** With 40% of the documents
   re-embedded you get about 40% of the upgrade's gain. All 72 stages are within 0.01 of the line,
   and so are the 6 on Quora.
@@ -45,7 +46,7 @@ Black dashes: a straight line from the old index to the finished rebuild.*
   small code without losing quality, if the calibration is done in two steps.
 - **The extra searches are cheap.** On Quora the calibrated merge takes 1.4 ms per query on one core
   instead of 0.4 ms, or 0.5 ms with the searches side by side. Encoding the query with a second
-  model costs more than that.
+  model costs more: 8.5 to 42.5 ms on the CPU, depending on the model.
 - **In one index that mixes real and translated vectors, the real ones are harder for HNSW to
   find** while there are few of them. I expected the opposite. It's almost all bge-small: with 5% of
   FiQA migrated, HNSW finds 81% of the real vectors it should and 93% of the translated ones. The
@@ -72,7 +73,7 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 | Cost | Latency and memory of each strategy | 14 | Done |
 | RQ2 follow-up | Why does HNSW lose the native documents? | 15 | Done |
 | Scale | Does it hold with 523k documents (Quora)? | 12, 13, 14, 18 | Done |
-| RRF ties | How bad is RRF when ties go its way? | 19 | Code ready |
+| RRF ties | How bad is RRF when ties go its way? | 19 | Done |
 
 `NOTES.md` is the lab notebook, with the predictions that were committed before running things.
 
@@ -83,7 +84,7 @@ Windows and Linux, PyTorch comes from the CUDA 12.6 wheel index (set in `pyproje
 everything also runs on the CPU.
 
 ```bash
-git clone https://github.com/<user>/embedding-migration.git
+git clone https://github.com/shreysati/embedding-migration.git
 cd embedding-migration
 uv sync
 uv run pytest
@@ -119,6 +120,10 @@ uv run python scripts/20_recipe.py                      # the whole recipe, from
 # figures
 uv run python scripts/06_plot_e1.py
 uv run python scripts/17_paper_figures.py
+
+# for the paper
+uv run python scripts/22_score_scales.py                # how far apart two models' scores are
+uv run python scripts/21_paper_numbers.py               # its numbers, and the files they come from
 ```
 
 Results land in `results/`, figures in `figures/`. Every script explains itself at the top of the
@@ -188,6 +193,10 @@ and the two lists can be merged. It needs no labels and one extra search. Two gr
 same problem at the same time and came to similar merges:
 [PoTAS](https://arxiv.org/abs/2611.39198) and Weaviate's reference z-score fusion (both late 2026).
 
+The paper uses plainer names: `dual_tail` is *tail calibration*, `dual_fused` *both models' scores*, `dual_sized`
+*scaled ranks*, `dual_calibrated` *mean and spread*, and `dual_tail_unpaired` *no shared documents*. The `demand`
+order is *popular-first* and `clusters` is *topic by topic*.
+
 ## Experiments
 
 **How a migration is simulated.** An order over the documents is fixed first. At stage *p* the
@@ -246,6 +255,7 @@ rebuild's nDCG@10. "–" means it doesn't get there before the end. Adapters are
 | `dual_tail` | 0 | 0.6 | 0 | 0.8 | 0 | 0.8 |
 
 A *p*\* of 0 means the old model was already within 5% of the new one, so there wasn't much to win.
+`dual_rrf` needs 1.0 everywhere even at its best (see below).
 Mid-migration, no other strategy is significantly better than `dual_tail` in any of 288 tests, and
 `dual_tail` is significantly better in 208. Against the old index it's significantly better at 22 of
 72 stages and never worse.
@@ -253,14 +263,27 @@ Mid-migration, no other strategy is significantly better than `dual_tail` in any
 ![Distance from the straight line](figures/paper_line_and_rrf.png)
 
 *Left: nDCG@10 minus the straight line from old index to rebuild, all 12 pairs (thin) and their mean.
-Right: share of the top 10 that are migrated documents. An unbiased merge sits on the dashes, where
-that share equals p.*
+RRF is drawn at its best, and the dotted line is its mean when ties are broken at random. Right:
+share of the top 10 that are migrated documents. An unbiased merge sits on the dashes, where that
+share equals p.*
 
 **RRF's ties.** RRF gives the *r*-th document of both lists the same score and doesn't say which one
-goes first. Here the evaluation breaks those ties by document id, which is as good as random. It
-matters: on SQuAD, my pilot dataset, RRF with 5% migrated loses 7% if the old index's document goes
-first, 20% with ties at random and 34% if the new one goes first. `19_rrf_ties.py` runs all three.
-RRF's best case, letting the bigger side go first, is the one to compare with.
+goes first. In E1 to E7 the evaluation broke those ties by document id, which is as good as random.
+It makes a big difference, so `19_rrf_ties.py` tries every way:
+
+| Who goes first | Stages below the old index | Worst stage | Worst stage on Quora |
+| --- | --- | --- | --- |
+| as in E1 to E7, by document id | 65 of 72 | −24% | −20% |
+| the new index's document | 65 of 72 | −34% | −33% |
+| the old index's document | 69 of 72 | −25% | −25% |
+| the bigger side's (RRF at its best) | 64 of 72 | −20% | −11% |
+
+RRF at its best is the fair comparison, and the one in the figures. It's significantly below
+`dual_tail` at all 72 stages, by 0.045 on average, and significantly below the old index at 49. It's
+only above the old index late in the migration, mostly on the biggest upgrades.
+
+Recall@100 can't depend on ties at all, because RRF's top 100 is always the first 50 of each list. There it's
+below the old index at 49 of 72 stages too.
 
 The calibrated strategies were designed on SciFact and FiQA. NFCorpus and the whole OpenAI
 migration were held out, with predictions committed beforehand (see `NOTES.md` for what held and
@@ -346,23 +369,33 @@ The recipe:
 
 From 20% on it's above the old index at all 52 stages, significantly at 35. The old index was more
 than 5% behind the rebuild on 8 pairs. There, the recipe gets to 95% of the rebuild's quality at
-*p* = 0.2 to 0.6. Its area under the curve is higher than calibrated merging in random order on all
-13 pairs, significantly on 8.
+*p* = 0.2 to 0.6, while RRF at its best only gets there when everything is re-embedded. The recipe's
+area under the curve is higher than calibrated merging in random order on all 13 pairs,
+significantly on 8.
+
+An upgrade doesn't help every query. Averaged over the 13 pairs, the full rebuild gives 32% of the queries a
+better nDCG@10 than the old index and 19% a worse one. With the recipe it's 26% and 13% when 40% is
+re-embedded, and 32% and 14% at the end.
 
 Two things to know. Step 2 was added after seeing the results. E7 itself merged from the first
 document on, and on Quora that was significantly below the old index at 5% and 10% (−0.008). Popular
 documents are picked because the old model scores them high, so they're a skewed sample to calibrate
-on, and more of them end up in the top 10 than either model would put there. And choosing the weight
-takes enough labelled queries: with 50 of them, 42% of random draws pick a weight that costs over
-0.005 on FiQA to 3-large. With 800 it's 9%.
+on, and more of them end up in the top 10 than either model would put there.
+
+And taking the weight that does best on past queries is risky when few of them are labelled. With 50,
+up to 42% of random draws pick a weight that costs more than 0.005 nDCG@10. Taking the smallest weight
+within one standard error of the best one instead brings that down to 10%. With all the labels, that
+rule does at least as well as the full rebuild on all 13 pairs. I added it after E7, so the curves
+don't use it.
 
 ### Quora: 523,000 documents
 
 MiniLM to bge-small again, with 2,000 of the test queries. The old index has 0.874 nDCG@10 and the
 rebuild 0.886, so there's little to gain, and any damage from merging shows.
 
-- The calibrated merge stays within 0.0072 of the straight line at every stage. RRF (ties by
-  document id) is 14 to 20% below the old index at every stage.
+- The calibrated merge stays within 0.0072 of the straight line at every stage. Up to *p* = 0.4 it's a little
+  below the old index, by 0.0044 at most (not significant). RRF at its best is 6 to 11% below the old index
+  at every stage.
 - Reference z-score fusion is up to 4.6% below the line. Weaviate reports 4.6% for it too, on the
   same dataset and models.
 - With everything re-embedded, both models' scores beat the full rebuild (+0.0046, significant).
@@ -395,7 +428,10 @@ milliseconds, without encoding the query.
 | After the migration, re-ranking with codes | 0.41 | 1.16 | 0.53 |
 
 At the very start and end one of the lists covers under 10% of the documents and is scanned, which
-on Quora takes 2 to 3.5 ms more. Bytes per document, vectors and links:
+on Quora takes 2 to 3.5 ms more. Encoding the query costs more than any of this: 8.5 ms with MiniLM,
+17 ms with bge-small and 42.5 ms with MPNet, one query at a time on the CPU.
+
+Bytes per document, vectors and links:
 
 | | FiQA, MiniLM → bge | FiQA, ada-002 → 3-large | Quora, MiniLM → bge |
 | --- | --- | --- | --- |
