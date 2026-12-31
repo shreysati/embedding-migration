@@ -29,24 +29,26 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.font_manager import get_font_names  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 import _path  # noqa: F401, E402
 from src.config import MIGRATIONS, MODELS, figures_dir, results_dir  # noqa: E402
 
 DATASETS = {"scifact": "SciFact", "nfcorpus": "NFCorpus", "fiqa": "FiQA", "quora": "Quora"}
-ONE_COLUMN, FULL_WIDTH = 3.33, 7.0
+ONE_COLUMN, FULL_WIDTH, RECIPE_WIDTH = 3.33, 7.0, 6.4
 
-# one colour, marker and line style per strategy, the same in every figure
+# one name, colour, marker and line style per strategy, the same in every figure and in the paper's text
 LOOK = {
-    "stale": ("old index only", "#7A7A7A", "s", ":"),
-    "dual_rrf": ("two indexes, RRF", "#4C72B0", "^", "--"),
+    "stale": ("old index", "#7A7A7A", "s", ":"),
+    "dual_rrf": ("RRF at its best", "#4C72B0", "^", "--"),
     "query_adapter": ("query adapter", "#3F8F55", "D", "-."),
-    "mixed_calibrated": ("one mixed index", "#7B5AA6", "v", (0, (5, 1, 1, 1))),
-    "dual_tail": ("two indexes, calibrated", "#C44E52", "o", "-"),
-    "dual_fused": ("calibrated, both models' scores", "#0F6F78", "P", "-"),
+    "mixed_calibrated": ("mixed index", "#7B5AA6", "v", (0, (5, 1, 1, 1))),
+    "dual_tail": ("tail calibration", "#C44E52", "o", "-"),
+    "dual_fused": ("both models' scores", "#0F6F78", "P", "-"),
 }
 LINE = dict(color="black", lw=0.8, ls=(0, (4, 2)), zorder=1)      # the straight line
 SWITCH_AT = 0.2      # when the recipe stops using the old index alone, as in 20_recipe.py
+STAGE = "share re-embedded, $p$"
 
 
 def set_style():
@@ -55,10 +57,13 @@ def set_style():
     plt.rcParams.update({
         "font.family": "sans-serif", "font.sans-serif": fonts,
         "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7.5,
-        "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.spines.top": False, "axes.spines.right": False,
+        "xtick.labelsize": 7.3, "ytick.labelsize": 7.3, "axes.spines.top": False, "axes.spines.right": False,
         "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
         "axes.titlelocation": "left", "legend.frameon": False, "lines.markersize": 3.2,
         "savefig.dpi": 400, "savefig.bbox": "tight", "savefig.pad_inches": 0.02,
+        # p in italics, as in the text, in the same font as everything else
+        "mathtext.fontset": "custom", "mathtext.rm": fonts[0], "mathtext.it": f"{fonts[0]}:italic",
+        **{f"mathtext.{kind}": fonts[0] for kind in ("bf", "cal", "sf", "tt")},
     })
 
 
@@ -73,7 +78,7 @@ def read(name):
 
 
 def label(model):
-    return MODELS[model]["label"].replace("bge-small", "bge")
+    return MODELS[model]["label"]
 
 
 def pairs_in(df):
@@ -133,12 +138,12 @@ def curves():
             plot(ax, h.p, h.ndcg - ends["stale"], strat)
         ax.plot([0, 1], [0, gain], **LINE | {"zorder": 5})     # on top, or the calibrated curve would hide it
         ax.axhline(0, color=LOOK["stale"][1], lw=0.6, zorder=0)
-        ax.set_title(f"{DATASETS[d]}\n{label(old)} → {label(new)}", fontsize=7)
+        ax.set_title(f"{DATASETS[d]}\n{label(old)} → {label(new)}", fontsize=7.3)
         ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
         ax.set_ylim(-0.48, 0.16)
     handles = axes[0, 0].get_lines()[:4] + [Line2D([], [], **LINE), Line2D([], [], color=LOOK["stale"][1], lw=0.6)]
-    texts = [h.get_label() for h in handles[:4]] + ["straight line to the full rebuild", "old index only (= 0)"]
-    fig.supxlabel("share of the corpus re-embedded, p", fontsize=8, y=0.02)
+    texts = [h.get_label() for h in handles[:4]] + ["straight line to the full rebuild", "old index (= 0)"]
+    fig.supxlabel("share of the corpus re-embedded, $p$", fontsize=8, y=0.02)
     fig.supylabel("nDCG@10 minus the old index", fontsize=8, x=0.005)
     fig.tight_layout(rect=(0.005, -0.02, 1, 1 - 0.36 / fig.get_figheight()), w_pad=0.6, h_pad=0.8)
     fig.legend(handles, texts, loc="upper center", ncol=3, bbox_to_anchor=(0.52, 1.0), columnspacing=1.6,
@@ -161,10 +166,10 @@ def line_and_rrf():
             off.append((t[strat] - line).to_numpy())
             share.append(g[g.strategy == strat].set_index("p").share.loc[grid].to_numpy())
         color = LOOK[strat][1]
-        if strat == "dual_rrf" and ties_known:       # what it costs on top when ties go at random
+        if strat == "dual_rrf" and ties_known:       # what it costs on top when ties go by doc id
             r = s[s.strategy == strat].groupby("p")[["ndcg", "ndcg_e1"]].mean().loc[grid]
-            at_random = np.mean(off, axis=0) + (r.ndcg_e1 - r.ndcg).to_numpy()
-            left.plot(grid, at_random, color=color, lw=1.0, ls=":", zorder=2)
+            by_id = np.mean(off, axis=0) + (r.ndcg_e1 - r.ndcg).to_numpy()
+            left.plot(grid, by_id, color=color, lw=1.0, ls=":", zorder=2)
         for ax, ys in ((left, off), (right, share)):
             inner = slice(None) if ax is left else slice(1, -1)      # at p = 0 and 1 there's only one list
             for y in ys:
@@ -172,23 +177,23 @@ def line_and_rrf():
             plot(ax, grid[inner], np.mean(ys, axis=0)[inner], strat)
     left.axhline(0, **LINE)
     right.plot([0, 1], [0, 1], **LINE)
-    left.set_ylabel("nDCG@10 minus the line")
-    right.set_ylabel("migrated docs in the top 10")
-    left.text(0.5, 0.008, "calibrated", color=LOOK["dual_tail"][1], ha="center", va="bottom", fontsize=7.5)
+    left.set_ylabel("nDCG@10 minus straight line")
+    right.set_ylabel("migrated share of the top 10")
+    left.text(0.5, 0.008, "tail calibration", color=LOOK["dual_tail"][1], ha="center", va="bottom", fontsize=7.5)
     blue = LOOK["dual_rrf"][1]
     if ties_known:
         both = [Line2D([], [], color=blue, marker="^", ls="--", lw=1.0, mec="white", mew=0.3),
                 Line2D([], [], color=blue, ls=":", lw=1.0)]
-        left.legend(both, ["RRF at its best", "ties at random"], loc="lower center", labelcolor=blue, fontsize=7,
+        left.legend(both, ["RRF at its best", "RRF, ties by id"], loc="lower center", labelcolor=blue, fontsize=7.3,
                     handlelength=1.6, handletextpad=0.4, labelspacing=0.2, borderaxespad=0.1)
     else:
         left.text(0.5, -0.158, "RRF", color=blue, ha="center", va="top", fontsize=7.5)
     right.text(0.03, 0.53, "RRF", color=LOOK["dual_rrf"][1], ha="left", va="bottom", fontsize=7.5)
-    right.text(1.0, 0.36, "calibrated", color=LOOK["dual_tail"][1], ha="right", va="top", fontsize=7.5)
+    right.text(1.02, 0.26, "tail calibration", color=LOOK["dual_tail"][1], ha="right", va="top", fontsize=7.5)
     left.set_ylim(-0.185, 0.03)
     for ax in (left, right):
         ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
-        ax.set_xlabel("share re-embedded, p")
+        ax.set_xlabel(STAGE)
     fig.tight_layout(w_pad=1.0)
     return fig
 
@@ -211,9 +216,10 @@ def reachability():
         right.scatter(h.cut_off, h.missed, s=11, marker=marker, facecolor=color if name == "native" else "white",
                       edgecolor=color, lw=0.7, zorder=3)
     left.set_title(f"{DATASETS.get(d, d)}, {label(o)} → {label(n)}", fontsize=7.5)
-    left.set_xlabel("share re-embedded, p")
-    left.set_ylabel("missed by HNSW")
+    left.set_xlabel(STAGE)
+    left.set_ylabel("share missed by HNSW")
     left.set_xlim(0, 0.65)
+    left.set_xticks([0, 0.2, 0.4, 0.6], ["0", "0.2", "0.4", "0.6"])
     left.set_ylim(bottom=0)
     end = max(0.005, 1.15 * max(r.cut_off.max(), r.missed.max()))
     right.plot([0, end], [0, end], **LINE)
@@ -225,9 +231,9 @@ def reachability():
     right.set_yticks(ticks, [f"{t:g}" for t in ticks])
     right.set_xlim(-0.00005, end)
     right.set_ylim(-0.00005, end)
-    right.set_title("all pairs and stages", fontsize=7.5)
-    right.set_xlabel("cut off in the graph")
-    right.set_ylabel("missed by HNSW")
+    right.set_title("all migrations and stages", fontsize=7.5)
+    right.set_xlabel("share cut off in the graph")
+    right.set_ylabel("share missed by HNSW")
     fig.tight_layout(w_pad=0.9)
     return fig
 
@@ -237,8 +243,9 @@ def order():
     if t is None:
         return None
     orders = [("random", "random order"), ("coverage", "coverage-first"), ("clusters", "topic by topic")]
-    methods = [("dual_tail_unpaired", "no shared\ndocs"), ("dual_refz", "bought,\nz-score"),
-               ("dual_tail_ref", "bought,\ntail line")]
+    methods = [("dual_tail_unpaired", "no shared\ndocuments"), ("dual_refz", "reference set,\nz-scores"),
+               ("dual_tail_ref", "reference set,\ntail line")]
+    color = "#4A4A4A"
     fig, axes = plt.subplots(1, 3, figsize=(ONE_COLUMN, 2.0), sharey=True)
     for ax, (key, title) in zip(axes, orders):
         for x, (method, _) in enumerate(methods):
@@ -246,7 +253,6 @@ def order():
             y = g.auc_diff_vs_dual_tail.to_numpy()
             spread = np.linspace(-0.26, 0.26, len(y)) if len(y) > 1 else np.zeros(1)
             sig = g.significant.to_numpy(dtype=bool)
-            color = "#8A5A00" if method == "dual_tail_unpaired" else "#4A4A4A"
             ax.scatter(x + spread[~sig], y[~sig], s=9, facecolor="white", edgecolor=color, lw=0.7, zorder=3)
             ax.scatter(x + spread[sig], y[sig], s=9, color=color, lw=0.7, zorder=3)
             ax.plot([x - 0.3, x + 0.3], [np.median(y)] * 2, color=color, lw=1.4, zorder=2)
@@ -255,12 +261,12 @@ def order():
         ax.set_xticks(range(len(methods)), [m[1] for m in methods], rotation=90, fontsize=7)
         ax.set_xlim(-0.55, len(methods) - 0.45)
         ax.tick_params(axis="x", length=0)
-    axes[0].set_ylabel("AUC minus calibrating\non the migrated docs")
-    handles = [Line2D([], [], ls="", marker="o", ms=3.2, color="#4A4A4A"),
-               Line2D([], [], ls="", marker="o", ms=3.2, mfc="white", mec="#4A4A4A", mew=0.7),
-               Line2D([], [], color="#4A4A4A", lw=1.4)]
+    axes[0].set_ylabel("AUC minus\ntail calibration's")
+    handles = [Line2D([], [], ls="", marker="o", ms=3.2, color=color),
+               Line2D([], [], ls="", marker="o", ms=3.2, mfc="white", mec=color, mew=0.7),
+               Line2D([], [], color=color, lw=1.4)]
     fig.tight_layout(w_pad=0.5, rect=(0, 0, 1, 0.93))
-    fig.legend(handles, ["p < 0.05", "not significant", "median of 12 pairs"], loc="upper center", ncol=3,
+    fig.legend(handles, ["significant", "not significant", "median"], loc="upper center", ncol=3,
                bbox_to_anchor=(0.55, 1.0), columnspacing=1.2, handletextpad=0.3, handlelength=1.3)
     return fig
 
@@ -276,7 +282,7 @@ def recipe():
                          ("minilm", "bge", "quora")) if k in r.index.droplevel(["order", "strategy", "p"])]
     if not shown:
         return None
-    fig, axes = plt.subplots(1, len(shown), figsize=(FULL_WIDTH * len(shown) / 4, 1.95), sharex=True, squeeze=False)
+    fig, axes = plt.subplots(1, len(shown), figsize=(RECIPE_WIDTH * len(shown) / 4, 1.8), sharex=True, squeeze=False)
     red, teal = LOOK["dual_tail"][1], LOOK["dual_fused"][1]
     for ax, (o, n, d) in zip(axes[0], shown):
         g = r.loc[o, n, d]
@@ -291,19 +297,23 @@ def recipe():
         ax.plot(popular.index, popular - old_index, color=red, marker="o", lw=1.1, ls=(0, (1, 1.2)), mfc="white",
                 mew=0.7, zorder=4)
         ax.plot(whole.index, whole - old_index, color=teal, marker="P", lw=1.8, ms=4.4, mec="white", mew=0.4, zorder=5)
-        ax.set_title(f"{DATASETS[d]}\n{label(o)} → {label(n)}", fontsize=7)
+        ax.set_title(f"{DATASETS[d]}\n{label(o)} → {label(n)}", fontsize=7.3)
         ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
         ax.margins(y=0.08)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
+        if d == "quora":       # the two flat lines are named once, on the lines themselves
+            ax.annotate("full rebuild", (0, gain), xytext=(0, 1.5), textcoords="offset points", fontsize=7)
+            ax.annotate("old index", (1, 0), xytext=(0, -2), textcoords="offset points", fontsize=7, ha="right",
+                        va="top", color="#5F5F5F")
     handles = [Line2D([], [], color=teal, marker="P", ms=4.4, lw=1.8, mec="white", mew=0.4),
                Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1, ls=(0, (1, 1.2)), mfc="white", mew=0.7),
-               Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1), Line2D([], [], **LINE),
-               Line2D([], [], color="black", lw=0.8)]
-    fig.supxlabel("share of the corpus re-embedded, p", fontsize=8, y=0.03)
+               Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1), Line2D([], [], **LINE)]
+    fig.supxlabel("share of the corpus re-embedded, $p$", fontsize=8, y=0.03)
     axes[0, 0].set_ylabel("nDCG@10 minus\nthe old index")
     fig.tight_layout(rect=(0, -0.02, 1, 0.92), w_pad=0.6)
-    fig.legend(handles, ["the whole recipe", "calibrated, popular docs first", "calibrated, random order",
-                         "straight line", "full rebuild"], loc="upper center", ncol=5, bbox_to_anchor=(0.52, 1.02),
-               columnspacing=1.3, handlelength=2.0, handletextpad=0.5)
+    fig.legend(handles, ["the recipe", "tail calibration, popular-first", "tail calibration, random order",
+                         "straight line"], loc="upper center", ncol=4, bbox_to_anchor=(0.52, 1.02),
+               columnspacing=1.8, handlelength=2.0, handletextpad=0.5)
     return fig
 
 
@@ -315,7 +325,7 @@ def when_it_helps():
     gain = (ends.full_rebuild - ends.stale).set_axis(pd.MultiIndex.from_frame(ends[keys]))
     order = tests[tests.comparison == "demand vs random, dual_tail"]
     marks = {"scifact": "o", "nfcorpus": "s", "fiqa": "^"}
-    fig, axes = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.2), sharex=True)
+    fig, axes = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.1), sharex=True)
 
     def dots(ax, t, color):
         for r in t.itertuples():
@@ -329,18 +339,19 @@ def when_it_helps():
             axes[0].scatter(gain[r.old_model, r.new_model, r.dataset], r.mean_diff, marker="_", s=36, lw=1.4,
                             color="#C27C0E", zorder=4)
     dots(axes[1], order[order.dataset.isin(marks)], LOOK["dual_tail"][1])
-    for ax, title in zip(axes, ("scoring with both models", "popular documents first")):
+    for ax, title in zip(axes, ("both models' scores", "popular-first")):
         ax.axhline(0, color="black", lw=0.6, zorder=1)
         ax.set_title(title, fontsize=7.5)
-        ax.set_xlabel("gain from the upgrade")
+        ax.set_xlabel("rebuild minus old index")
         ax.margins(0.1)
+        ax.set_xticks([0, 0.05, 0.1], ["0", "0.05", "0.1"])
     axes[0].set_ylabel("nDCG@10 minus full rebuild")
     axes[1].set_ylabel("AUC minus random order")
     handles = [Line2D([], [], ls="", marker=m, ms=3.8, mfc="white", mec="#555555", mew=0.8) for m in marks.values()]
     texts = [DATASETS[d] for d in marks]
     if tuned is not None:
         handles.append(Line2D([], [], ls="", marker="_", ms=6, mew=1.4, color="#C27C0E"))
-        texts.append("tuned weight")
+        texts.append("chosen weight")
     fig.tight_layout(w_pad=0.8, rect=(0, 0, 1, 0.93))
     fig.legend(handles, texts, loc="upper center", ncol=len(texts), bbox_to_anchor=(0.53, 1.0), columnspacing=1.0,
                handletextpad=0.2)
@@ -355,37 +366,43 @@ def memory():
     r["smaller"] = r.groupby(["old_model", "dataset"]).code_bytes.transform("max") / r.code_bytes
     pairs = pairs_in(r)
     marks = ["o", "s", "^", "D", "v", "P"]
-    shades = ["#0F6F78", "#C44E52", "#4C72B0", "#8A5A00", "#7B5AA6", "#3F8F55"]
+    # these lines are migrations, not strategies, so they get colours of their own
+    shades = {("mpnet", "fiqa"): "#222222", ("bge", "fiqa"): "#B0307F", ("bge", "quora"): "#D070AE",
+              ("te3small", "fiqa"): "#C9780A", ("te3large", "fiqa"): "#7A4300"}
     stages = sorted(r[r.strategy == "dual_tail"].p.unique())
     mid = stages[len(stages) // 2]
-    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.35))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.32))
     for i, (o, n, d) in enumerate(pairs):
         g = r[(r.old_model == o) & (r.new_model == n) & (r.dataset == d)]
-        style = dict(color=shades[i], marker=marks[i], ms=3.2, lw=1.1)
+        color = shades.get((n, d), "#555555")
+        style = dict(color=color, marker=marks[i], ms=3.2, lw=1.1)
         during = g[(g.strategy == "dual_tail") & (g.p == mid)]
         same = during[during.codec == "float32"]
-        for lines, ls, mfc in ((1, ":", "white"), (2, "-", shades[i])):
+        for lines, ls, mfc in ((1, ":", "white"), (2, "-", color)):
             h = pd.concat([same, during[during.lines == lines]]).drop_duplicates("codec").sort_values("smaller")
             left.plot(h.smaller, h["diff"], ls=ls, mfc=mfc, **style)
         after = g[g.strategy == "rerank"].sort_values("smaller")
         x = after.smaller * 1.05 ** (i - (len(pairs) - 1) / 2)       # side by side, so the intervals can be read
         right.errorbar(x, after["diff"], yerr=[after["diff"] - after.ci_low, after.ci_high - after["diff"]],
                        elinewidth=0.7, **style)
-    for ax, title in ((left, f"during, p = {mid:g}"), (right, "after, as a re-ranker")):
+    for ax, title in ((left, f"during, $p$ = {mid:g}"), (right, "after, as a re-ranker")):
         ax.axhline(0, color="black", lw=0.6, zorder=1)
         ax.set_xscale("log", base=2)
         ax.set_xticks([1, 4, 16, 64], ["1", "4", "16", "64"])
         ax.set_title(title)
         ax.set_xlabel("old vectors, times smaller")
-    left.set_ylabel("nDCG@10 minus full precision")
+    right.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
+    left.set_ylabel("nDCG@10 minus full vectors")
     right.set_ylabel("nDCG@10 minus full rebuild")
-    handles = [Line2D([], [], color=shades[i], marker=marks[i], lw=1.1, ms=3.2) for i in range(len(pairs))]
+    handles = [Line2D([], [], color=shades.get((n, d), "#555555"), marker=marks[i], lw=1.1, ms=3.2)
+               for i, (_, n, d) in enumerate(pairs)]
     handles += [Line2D([], [], color="#555555", lw=1.1), Line2D([], [], color="#555555", lw=1.1, ls=":")]
     texts = [f"{DATASETS.get(d, d)}, {label(o)} → {label(n)}" for o, n, d in pairs]
     rows = int(np.ceil(len(handles) / 2))
     fig.tight_layout(w_pad=0.8, rect=(0, 0, 1, 1 - (0.13 * rows + 0.02) / fig.get_figheight()))
-    fig.legend(handles, texts + ["calibrated twice", "calibrated once"], loc="upper center", ncol=2,
-               bbox_to_anchor=(0.53, 1.02), columnspacing=1.2, handlelength=2.0, labelspacing=0.25)
+    fig.legend(handles, texts + ["two calibration lines", "one calibration line"], loc="upper center", ncol=2,
+               bbox_to_anchor=(0.53, 1.02), columnspacing=0.9, handlelength=1.6, handletextpad=0.5, labelspacing=0.25,
+               fontsize=7.3)
     return fig
 
 
