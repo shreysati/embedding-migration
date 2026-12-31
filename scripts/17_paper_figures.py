@@ -93,6 +93,13 @@ def plot(ax, x, y, strategy, **kw):
     return ax.plot(x, y, color=color, marker=marker, ls=ls, label=text, mec="white", mew=0.3, **kw)
 
 
+def shared_xlabel(fig, text, x=0.5, gap=4):
+    """One x label for all panels, a few points under their tick labels."""
+    fig.canvas.draw()
+    lowest = min(ax.get_tightbbox().y0 for ax in fig.axes) - gap * fig.dpi / 72
+    fig.text(x, lowest / fig.bbox.height, text, ha="center", va="top", fontsize=8)
+
+
 def rrf_at_its_best():
     """RRF's mean nDCG@10 per pair and p with ties going to the bigger side. None if it hasn't been run."""
     r = read("rrf_runs.csv")
@@ -127,8 +134,10 @@ def curves():
     pairs = pairs_in(s)
     ncol = 6 if len(pairs) > 6 else len(pairs)
     nrow = int(np.ceil(len(pairs) / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=(FULL_WIDTH, 0.55 + 1.45 * nrow), sharex=True, sharey=True,
+    # one scale per row: from ada-002 nothing falls as far as from MiniLM
+    fig, axes = plt.subplots(nrow, ncol, figsize=(FULL_WIDTH, 0.44 + 1.28 * nrow), sharex=True, sharey="row",
                              squeeze=False)
+    limits = {"minilm": (-0.48, 0.16), "ada002": (-0.14, 0.125)}
     for ax, (old, new, d) in zip(axes.flat, pairs):
         g = s[(s.old_model == old) & (s.new_model == new) & (s.dataset == d)]
         ends = g[g.p == 0].set_index("strategy").ndcg
@@ -140,12 +149,13 @@ def curves():
         ax.axhline(0, color=LOOK["stale"][1], lw=0.6, zorder=0)
         ax.set_title(f"{DATASETS[d]}\n{label(old)} → {label(new)}", fontsize=7.3)
         ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"])
-        ax.set_ylim(-0.48, 0.16)
+        ax.set_ylim(limits[old])
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
     handles = axes[0, 0].get_lines()[:4] + [Line2D([], [], **LINE), Line2D([], [], color=LOOK["stale"][1], lw=0.6)]
     texts = [h.get_label() for h in handles[:4]] + ["straight line to the full rebuild", "old index (= 0)"]
-    fig.supxlabel("share of the corpus re-embedded, $p$", fontsize=8, y=0.02)
     fig.supylabel("nDCG@10 minus the old index", fontsize=8, x=0.005)
-    fig.tight_layout(rect=(0.005, -0.02, 1, 1 - 0.36 / fig.get_figheight()), w_pad=0.6, h_pad=0.8)
+    fig.tight_layout(rect=(-0.022, 0, 1, 1 - 0.36 / fig.get_figheight()), w_pad=0.6, h_pad=0.8)
+    shared_xlabel(fig, "share of the corpus re-embedded, $p$", x=0.52)
     fig.legend(handles, texts, loc="upper center", ncol=3, bbox_to_anchor=(0.52, 1.0), columnspacing=1.6,
                handlelength=2.4)
     return fig
@@ -155,7 +165,7 @@ def line_and_rrf():
     s = e1_means()
     if s is None:
         return None
-    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 1.95))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 1.84))
     grid, ties_known = sorted(s.p.unique()), (s.ndcg != s.ndcg_e1).any()
     for strat in ("dual_rrf", "dual_tail"):
         off, share = [], []
@@ -202,19 +212,20 @@ def reachability():
     r = read("rq2_diagnosis.csv")
     if r is None:
         return None
-    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.0), gridspec_kw={"width_ratios": [1, 1.1]})
+    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 1.86), gridspec_kw={"width_ratios": [1, 1.1]})
     groups = {"native": ("#0F6F78", "o", (8, -3)), "translated": ("#8A5A00", "s", (2, -17))}
     # left: the biggest corpus and the model where it happens, at the shortest candidate list
     low = r[r.ef_search == r.ef_search.min()]
     o, n, d = "minilm", "bge", "fiqa"
     for name, (color, marker, offset) in groups.items():
         g = low[(low.old_model == o) & (low.new_model == n) & (low.dataset == d) & (low.group == name)].sort_values("p")
-        left.plot(g.p, g.missed, color=color, marker=marker, lw=1.4, ms=3.6)
+        face = color if name == "native" else "white"
+        left.plot(g.p, g.missed, color=color, marker=marker, lw=1.4, ms=3.6, mfc=face, mew=0.8)
         left.annotate(name, (g.p.iloc[0], g.missed.iloc[0]), xytext=offset, textcoords="offset points", color=color,
                       fontsize=7.5)
         h = r[r.group == name]
-        right.scatter(h.cut_off, h.missed, s=11, marker=marker, facecolor=color if name == "native" else "white",
-                      edgecolor=color, lw=0.7, zorder=3)
+        right.scatter(h.cut_off, h.missed, s=11, marker=marker, facecolor=face, edgecolor=color, lw=0.7, zorder=3,
+                      clip_on=False)
     left.set_title(f"{DATASETS.get(d, d)}, {label(o)} → {label(n)}", fontsize=7.5)
     left.set_xlabel(STAGE)
     left.set_ylabel("share missed by HNSW")
@@ -231,7 +242,7 @@ def reachability():
     right.set_yticks(ticks, [f"{t:g}" for t in ticks])
     right.set_xlim(-0.00005, end)
     right.set_ylim(-0.00005, end)
-    right.set_title("all migrations and stages", fontsize=7.5)
+    right.set_title("all 12 BEIR migrations", fontsize=7.5)
     right.set_xlabel("share cut off in the graph")
     right.set_ylabel("share missed by HNSW")
     fig.tight_layout(w_pad=0.9)
@@ -246,28 +257,30 @@ def order():
     methods = [("dual_tail_unpaired", "no shared\ndocuments"), ("dual_refz", "reference set,\nz-scores"),
                ("dual_tail_ref", "reference set,\ntail line")]
     color = "#4A4A4A"
-    fig, axes = plt.subplots(1, 3, figsize=(ONE_COLUMN, 2.0), sharey=True)
+    fig, axes = plt.subplots(1, 3, figsize=(ONE_COLUMN, 1.6), sharex=True, sharey=True)
     for ax, (key, title) in zip(axes, orders):
-        for x, (method, _) in enumerate(methods):
+        for row, (method, _) in enumerate(methods):
             g = t[(t.order == key) & (t.strategy == method)].sort_values("auc_diff_vs_dual_tail")
-            y = g.auc_diff_vs_dual_tail.to_numpy()
-            spread = np.linspace(-0.26, 0.26, len(y)) if len(y) > 1 else np.zeros(1)
+            x = g.auc_diff_vs_dual_tail.to_numpy()
+            y = row + (np.linspace(-0.26, 0.26, len(x)) if len(x) > 1 else np.zeros(1))
             sig = g.significant.to_numpy(dtype=bool)
-            ax.scatter(x + spread[~sig], y[~sig], s=9, facecolor="white", edgecolor=color, lw=0.7, zorder=3)
-            ax.scatter(x + spread[sig], y[sig], s=9, color=color, lw=0.7, zorder=3)
-            ax.plot([x - 0.3, x + 0.3], [np.median(y)] * 2, color=color, lw=1.4, zorder=2)
-        ax.axhline(0, color=LOOK["dual_tail"][1], lw=1.0, zorder=1)
+            ax.scatter(x[~sig], y[~sig], s=9, facecolor="white", edgecolor=color, lw=0.7, zorder=3)
+            ax.scatter(x[sig], y[sig], s=9, color=color, lw=0.7, zorder=3)
+            ax.plot([np.median(x)] * 2, [row - 0.34, row + 0.34], color=color, lw=1.4, zorder=2)
+        ax.axvline(0, color=LOOK["dual_tail"][1], lw=1.0, zorder=1)
         ax.set_title(title, fontsize=7.5)
-        ax.set_xticks(range(len(methods)), [m[1] for m in methods], rotation=90, fontsize=7)
-        ax.set_xlim(-0.55, len(methods) - 0.45)
-        ax.tick_params(axis="x", length=0)
-    axes[0].set_ylabel("AUC minus\ntail calibration's")
+        ax.set_xticks([-0.03, -0.02, -0.01, 0], ["\N{MINUS SIGN}0.03", "", "", "0"])
+        ax.set_xlim(-0.035, 0.007)
+        ax.tick_params(axis="y", length=0)
+    axes[0].set_yticks(range(len(methods)), [m[1] for m in methods])
+    axes[0].set_ylim(len(methods) - 0.45, -0.55)       # the first method on top
     handles = [Line2D([], [], ls="", marker="o", ms=3.2, color=color),
                Line2D([], [], ls="", marker="o", ms=3.2, mfc="white", mec=color, mew=0.7),
-               Line2D([], [], color=color, lw=1.4)]
-    fig.tight_layout(w_pad=0.5, rect=(0, 0, 1, 0.93))
+               Line2D([], [], ls="", marker="|", ms=7, mew=1.4, color=color)]
+    fig.tight_layout(w_pad=0.6, rect=(0, 0, 1, 0.92))
+    shared_xlabel(fig, "AUC difference from tail calibration", x=0.62)
     fig.legend(handles, ["significant", "not significant", "median"], loc="upper center", ncol=3,
-               bbox_to_anchor=(0.55, 1.0), columnspacing=1.2, handletextpad=0.3, handlelength=1.3)
+               bbox_to_anchor=(0.62, 1.02), columnspacing=1.2, handletextpad=0.2, handlelength=1.3)
     return fig
 
 
@@ -282,7 +295,7 @@ def recipe():
                          ("minilm", "bge", "quora")) if k in r.index.droplevel(["order", "strategy", "p"])]
     if not shown:
         return None
-    fig, axes = plt.subplots(1, len(shown), figsize=(RECIPE_WIDTH * len(shown) / 4, 1.8), sharex=True, squeeze=False)
+    fig, axes = plt.subplots(1, len(shown), figsize=(RECIPE_WIDTH * len(shown) / 4, 1.54), sharex=True, squeeze=False)
     red, teal = LOOK["dual_tail"][1], LOOK["dual_fused"][1]
     for ax, (o, n, d) in zip(axes[0], shown):
         g = r.loc[o, n, d]
@@ -308,9 +321,9 @@ def recipe():
     handles = [Line2D([], [], color=teal, marker="P", ms=4.4, lw=1.8, mec="white", mew=0.4),
                Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1, ls=(0, (1, 1.2)), mfc="white", mew=0.7),
                Line2D([], [], color=red, marker="o", ms=3.2, lw=1.1), Line2D([], [], **LINE)]
-    fig.supxlabel("share of the corpus re-embedded, $p$", fontsize=8, y=0.03)
     axes[0, 0].set_ylabel("nDCG@10 minus\nthe old index")
-    fig.tight_layout(rect=(0, -0.02, 1, 0.92), w_pad=0.6)
+    fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=0.6)
+    shared_xlabel(fig, "share of the corpus re-embedded, $p$", x=0.52)
     fig.legend(handles, ["the recipe", "tail calibration, popular-first", "tail calibration, random order",
                          "straight line"], loc="upper center", ncol=4, bbox_to_anchor=(0.52, 1.02),
                columnspacing=1.8, handlelength=2.0, handletextpad=0.5)
@@ -325,7 +338,7 @@ def when_it_helps():
     gain = (ends.full_rebuild - ends.stale).set_axis(pd.MultiIndex.from_frame(ends[keys]))
     order = tests[tests.comparison == "demand vs random, dual_tail"]
     marks = {"scifact": "o", "nfcorpus": "s", "fiqa": "^"}
-    fig, axes = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.1), sharex=True)
+    fig, axes = plt.subplots(1, 2, figsize=(ONE_COLUMN, 1.85), sharex=True)
 
     def dots(ax, t, color):
         for r in t.itertuples():
@@ -342,7 +355,6 @@ def when_it_helps():
     for ax, title in zip(axes, ("both models' scores", "popular-first")):
         ax.axhline(0, color="black", lw=0.6, zorder=1)
         ax.set_title(title, fontsize=7.5)
-        ax.set_xlabel("rebuild minus old index")
         ax.margins(0.1)
         ax.set_xticks([0, 0.05, 0.1], ["0", "0.05", "0.1"])
     axes[0].set_ylabel("nDCG@10 minus full rebuild")
@@ -353,6 +365,7 @@ def when_it_helps():
         handles.append(Line2D([], [], ls="", marker="_", ms=6, mew=1.4, color="#C27C0E"))
         texts.append("chosen weight")
     fig.tight_layout(w_pad=0.8, rect=(0, 0, 1, 0.93))
+    shared_xlabel(fig, "gain from the upgrade: rebuild minus old index, nDCG@10", x=0.53)
     fig.legend(handles, texts, loc="upper center", ncol=len(texts), bbox_to_anchor=(0.53, 1.0), columnspacing=1.0,
                handletextpad=0.2)
     return fig
@@ -371,7 +384,7 @@ def memory():
               ("te3small", "fiqa"): "#C9780A", ("te3large", "fiqa"): "#7A4300"}
     stages = sorted(r[r.strategy == "dual_tail"].p.unique())
     mid = stages[len(stages) // 2]
-    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.32))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(ONE_COLUMN, 2.22))
     for i, (o, n, d) in enumerate(pairs):
         g = r[(r.old_model == o) & (r.new_model == n) & (r.dataset == d)]
         color = shades.get((n, d), "#555555")
@@ -392,8 +405,8 @@ def memory():
         ax.set_title(title)
         ax.set_xlabel("old vectors, times smaller")
     right.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
-    left.set_ylabel("nDCG@10 minus full vectors")
-    right.set_ylabel("nDCG@10 minus full rebuild")
+    left.set_ylabel("nDCG@10 minus full vectors", fontsize=7.5)
+    right.set_ylabel("nDCG@10 minus full rebuild", fontsize=7.5)
     handles = [Line2D([], [], color=shades.get((n, d), "#555555"), marker=marks[i], lw=1.1, ms=3.2)
                for i, (_, n, d) in enumerate(pairs)]
     handles += [Line2D([], [], color="#555555", lw=1.1), Line2D([], [], color="#555555", lw=1.1, ls=":")]
