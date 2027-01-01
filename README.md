@@ -64,7 +64,7 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 
 | | Question | Scripts | Status |
 | --- | --- | --- | --- |
-| E0 | Does Drift-Adapter's published accuracy hold up? | 04 | Done: speed yes, accuracy no |
+| E0 | Does Drift-Adapter's published accuracy hold up? | 04 | Done: accuracy no, speed only in batches |
 | E1 | Which strategy is best at each stage? | 05, 06, 07 | Done |
 | E2 | Does that hold on HNSW? | 08 | Done |
 | E3 | Does the re-embedding order matter? | 10 | Done |
@@ -228,14 +228,15 @@ space. ARR is the adapter's recall@10 divided by what MPNet gets on its own inde
 | Low-rank affine | 0.308 | 0.983 | 2.6 µs |
 | Residual MLP | 0.482 | 0.992 | 7.1 µs |
 
-The speed matches the paper, the accuracy doesn't. Every adapter does worse than plain MiniLM
-search. An adapter moves the query, but the documents are still MiniLM vectors, and on AG News the
-two models only share about half of each query's top 10. (It isn't a hard limit: in E1 the adapter
-does beat the old index for ada-002 to 3-large.)
+In batches the speed matches the paper, but one query at a time takes 37 to 239 µs here. The accuracy
+doesn't match at all. Every adapter does worse than plain MiniLM search. An adapter moves the query, but
+the documents are still MiniLM vectors, and on AG News the two models only share about half of each
+query's top 10. (It isn't a hard limit: in E1 the adapter does beat the old index for ada-002 to 3-large.)
 
-What had to differ from the paper: it says 1M items and 10,000 queries, but AG News only has
-120,000 training and 7,600 test articles. Its MLP adds the input to the output, which needs equal
-dimensions, so here the skip is a learned linear layer (384 and 768 dimensions).
+What had to differ from the paper: it says 1M items and 10,000 queries, but AG News only has 120,000
+training and 7,600 test articles. Its MLP adds the input to the output, which needs equal dimensions, so
+here the skip is a learned linear layer (384 and 768 dimensions). I haven't tested how much these
+differences matter.
 
 ### E1: serving strategies, exact search
 
@@ -284,8 +285,9 @@ It makes a big difference, so `19_rrf_ties.py` tries every way:
 | the old index's document | 69 of 72 | −25% | −25% |
 | the bigger side's (RRF at its best) | 64 of 72 | −20% | −11% |
 
-RRF at its best is the fair comparison, and the one in the figures. It's significantly below
-`dual_tail` at all 72 stages, by 0.045 on average, and significantly below the old index at 49. It's
+RRF at its best is the fair comparison, and the one in the figures. (Picking the best of the rules
+separately at every stage doesn't change the count: 64 of 72, and 70 of 78 with Quora.) It's significantly
+below `dual_tail` at all 72 stages, by 0.045 on average, and significantly below the old index at 49. It's
 above the old index at 8 stages, none of them before *p* = 0.4 and most on the two biggest upgrades.
 
 Recall@100 can't depend on ties at all, because RRF's top 100 is always the first 50 of each list. There it's
@@ -375,11 +377,12 @@ The recipe:
 3. At 20%, choose the old model's weight on past queries with known answers.
 4. From then on, merge both indexes by calibrated scores and score migrated documents with both models.
 
-From 20% on it's above the old index at all 52 stages, significantly at 35. The old index was more
-than 5% behind the rebuild on 8 pairs. There, the recipe gets to 95% of the rebuild's quality at
-*p* = 0.2 to 0.6, while RRF at its best only gets there when everything is re-embedded. The recipe's
-area under the curve is higher than calibrated merging in random order on all 13 pairs,
-significantly on 8.
+From 20% on it's above the old index at all 52 stages, significantly at 35, and by 0.019 in the median.
+The old index was more than 5% behind the rebuild on 8 pairs. There, the recipe gets to 95% of the
+rebuild's quality at *p* = 0.2 to 0.6, while RRF at its best only gets there when everything is
+re-embedded. (95% of the quality isn't 95% of the gain. At that point the recipe has 36 to 94% of the
+gain.) The recipe's area under the curve is higher than calibrated merging in random order on all 13
+pairs, significantly on 8.
 
 E7 uses exact search. `23_last_checks.py` runs the recipe on HNSW, set up like E2, for the 12 BEIR pairs:
 
@@ -435,8 +438,9 @@ single calibration step, codes 32 times smaller lose 0.13 to 0.19 at *p* = 0.8.
 
 ### Cost
 
-HNSW with efSearch = 100, one thread, halfway through the migration (*p* = 0.5). Medians in
-milliseconds, without encoding the query.
+HNSW with efSearch = 100, one thread, halfway through the migration (*p* = 0.5). Medians in milliseconds,
+without encoding the query. "Side by side" isn't measured directly: it's the slowest of the searches plus
+the merging.
 
 | | FiQA, MiniLM → bge | FiQA, ada-002 → 3-large | Quora, MiniLM → bge |
 | --- | --- | --- | --- |
@@ -535,6 +539,8 @@ NOTES.md             lab notebook: setup, predictions, outcomes
 
 ## References
 
+The main ones. The report has the full list.
+
 - Byun, Chang and Moon. PoTAS: Post-hoc tail alignment of similarity scores for embedding
   compatibility with mixed databases. arXiv:2611.39198, 2026.
 - Cormack, Clarke and Buettcher. Reciprocal rank fusion outperforms Condorcet and individual rank
@@ -544,7 +550,6 @@ NOTES.md             lab notebook: setup, predictions, outcomes
   Proc. ACM Manag. Data 3(6), 2025.
 - Malkov and Yashunin. Efficient and robust approximate nearest neighbor search using hierarchical
   navigable small world graphs. IEEE TPAMI, 2020.
-- Montague and Aslam. Relevance score normalization for metasearch. CIKM, 2001.
 - Smucker, Allan and Carterette. A comparison of statistical significance tests for information
   retrieval evaluation. CIKM, 2007.
 - Thakur et al. BEIR: A heterogeneous benchmark for zero-shot evaluation of information retrieval

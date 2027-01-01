@@ -66,7 +66,8 @@ def score_scales():
 def drift_adapter():
     section("5.1 Drift-Adapter", "e0_summary.csv")
     t = pd.read_csv(results_dir() / "e0_summary.csv").set_index("method")
-    t = t[["r10_arr_mean", "paper_r10_arr", "batch_latency_us_mean", "paper_latency_us", "recall@10_old_truth_mean"]]
+    t = t[["r10_arr_mean", "paper_r10_arr", "batch_latency_us_mean", "latency_us_mean", "paper_latency_us",
+           "recall@10_old_truth_mean"]]
     print(t.round(3).to_string())
 
 
@@ -103,6 +104,8 @@ def rrf_ties():
               f"({100 * (d / r.stale).min():+.0f}%), {off.mean():+.3f} from the line at p = 0.05")
     three = r[["doc id", "new", "old"]]
     print(f"the tie rule alone moves nDCG@10 by up to {(three.max(axis=1) - three.min(axis=1)).max():.3f}")
+    print(f"with the best of the rules at every single stage, RRF is still below the old index at "
+          f"{(three.max(axis=1) < r.stale).sum()} of {len(r)}")
     t = read("rrf_tests.csv")
     print("RRF at its best against the old index:", significant(t[t.against == "stale"]))
     print("RRF at its best against dual_tail:", significant(t[t.against == "dual_tail"]))
@@ -175,12 +178,18 @@ def beating_the_line():
 
     s, t, p = (pd.read_csv(results_dir() / f"recipe_{x}.csv") for x in ("stages", "tests", "summary"))
     print("\nrecipe from 20% on, against the old index:", significant(s))
-    print(f"  above it at {(s.mean_diff > 0).sum()} of {len(s)} stages, lowest {s.mean_diff.min():+.4f}")
+    print(f"  above it at {(s.mean_diff > 0).sum()} of {len(s)} stages, lowest {s.mean_diff.min():+.4f}, "
+          f"median {s.mean_diff.median():+.4f}")
     for against, g in t.groupby("against"):
         print(f"recipe's AUC minus {against}'s, {g.mean_diff.min():+.3f} to {g.mean_diff.max():+.3f}: {significant(g)}")
     behind = p[p.old_index < 0.95 * p.full_rebuild]
     stars = ", ".join(str(x) for x in sorted(behind.p_star_recipe))
     print(f"{len(behind)} pairs with the old index over 5% behind. The recipe's p* there: {stars}")
+    at = behind.merge(s[[*PAIR, "p", "recipe"]], on=PAIR)
+    at = at[np.isclose(at.p, at.p_star_recipe)]
+    gain = (at.recipe - at.old_index) / (at.full_rebuild - at.old_index)
+    print(f"  at p* it has {gain.min():.0%} to {gain.max():.0%} of the upgrade's gain, "
+          f"{gain.median():.0%} in the median")
 
 
 def last_checks():
@@ -266,6 +275,10 @@ def quora():
         old, ideal = 100 * (r[rule] / s.stale - 1), 100 * (r[rule] / line(s) - 1)
         print(f"RRF, {rule} first: {old.max():.1f}% to {old.min():.1f}% against the old index, "
               f"{ideal.min():.1f}% against the line at worst")
+    three = r[["doc id", "new", "old"]]
+    print(f"the tie rule alone moves nDCG@10 by up to {(three.max(axis=1) - three.min(axis=1)).max():.3f}")
+    print(f"with the best of the rules at every single stage, RRF is still below the old index at "
+          f"{(three.max(axis=1) < s.stale).sum()} of {len(r)}")
 
 
 def main():

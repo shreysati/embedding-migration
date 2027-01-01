@@ -452,3 +452,23 @@ The line fitted on 10 to 400 scores instead of 100 (exact search, random order, 
   the same as with 100. The line is there for the top 10, and the 400th best score is far away from that.
 
 Both used to be limitations in the paper. They're results now.
+
+## 2026-12-31: corrections after a review
+Had the paper reviewed by ChatGPT. Claude then checked its points against results/, the code and the sources. The
+main counts all hold. These points were right and are fixed in the paper:
+
+- Pages of the Drift-Adapter paper: 15938-15949, as printed on it. I had 15949-15960 from the DOI registry.
+- E0 differs from Drift-Adapter in three ways (corpus size, number of queries, the MLP's skip), and I never tested
+  what that changes. And the adapters only match the published speed in batches. One query at a time they take 37,
+  101 and 239 us.
+- Cost table: "in parallel" is worked out (slowest search plus merging), not measured. "One search" was only timed
+  on the finished rebuild, not on a mixed index.
+- The unreachable nodes of Xiao et al. have no incoming link at all. Mine are cut off from the query's other top
+  results, which is less strict.
+- The tie rule moves nDCG@10 by up to 0.242 on Quora. The 0.2 in the paper was BEIR's 0.198.
+- SciFact has no dev queries and Quora no training queries.
+
+Also new in the paper:
+- At its p* the recipe has 95% of the rebuild's quality, but only 36 to 94% of the gain (80% in the median).
+- Over the 52 stages from 20% on, the recipe's median gain is 0.019.
+- RRF is below the old index at 70 of 78 stages even with the best of the tie rules at every single stage.
