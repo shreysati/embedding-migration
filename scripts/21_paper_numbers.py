@@ -15,6 +15,8 @@ from src.config import MIGRATIONS, results_dir
 MID = [0.05, 0.1, 0.2, 0.4, 0.6, 0.8]        # the stages between the two ends
 PAIR = ["old_model", "dataset", "new_model"]
 
+_trapz = getattr(np, "trapezoid", None) or np.trapz   # renamed in numpy 2.0
+
 
 def read(name, quora=False):
     """One file from both migrations' result folders, or its Quora version (e5_runs.csv -> e5_quora_runs.csv)."""
@@ -181,6 +183,28 @@ def beating_the_line():
     print(f"{len(behind)} pairs with the old index over 5% behind. The recipe's p* there: {stars}")
 
 
+def last_checks():
+    """How many scores the calibration line needs, and the recipe on HNSW."""
+    section("5.2 Number of pairs, 5.5 The recipe on HNSW", "line_depth.csv, recipe_hnsw.csv")
+    d = pd.read_csv(results_dir() / "line_depth.csv")
+    curves = d.groupby([*PAIR, "depth", "p"])["ndcg@10"].mean().unstack("p")
+    ends = d.groupby([*PAIR, "depth"])[["stale", "full_rebuild"]].first()
+    area = _trapz(np.column_stack([ends.stale, curves, ends.full_rebuild]), [0, *curves.columns, 1], axis=1)
+    area = pd.Series(area, index=curves.index).unstack("depth")
+    for depth in area.columns.drop(100):
+        off = area[depth] - area[100]
+        print(f"line fitted on {depth} scores instead of 100: {off.min():+.4f} to {off.max():+.4f} AUC")
+    r = pd.read_csv(results_dir() / "recipe_hnsw.csv")
+    for ef, g in r.groupby("ef_search"):
+        lost, mid = g.recipe_hnsw - g.recipe_exact, g[g.p < 1]
+        over = mid.recipe_hnsw - mid.old_index_hnsw
+        print(f"recipe on HNSW, efSearch {ef}: {lost.min():+.4f} against exact search at worst, above the old index "
+              f"at {(over > 0).sum()} of {len(over)} stages (lowest {over.min():+.4f}), "
+              f"at most {g.missing.max():.0%} of the results missing")
+    gone = r[r.ef_search == 100].pivot_table(index=PAIR, columns="p", values="missing")
+    print("share of the results missing with efSearch 100\n" + gone.round(3).to_string())
+
+
 def single_queries():
     """How many queries get a better or a worse nDCG@10 than the old index gave them."""
     section("5.5 Single queries", "e7_per_query.csv.gz, e7_quora_per_query.csv.gz")
@@ -246,8 +270,8 @@ def quora():
 
 def main():
     pd.set_option("display.width", 200)
-    for part in (score_scales, drift_adapter, which_strategy, rrf_ties, hnsw, order, beating_the_line, single_queries,
-                 cost, quora):
+    for part in (score_scales, drift_adapter, which_strategy, rrf_ties, hnsw, order, beating_the_line, last_checks,
+                 single_queries, cost, quora):
         part()
 
 

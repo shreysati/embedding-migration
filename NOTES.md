@@ -397,3 +397,58 @@ same thing on my own datasets, and one of those took its place: ada-002 -> 3-lar
 scores 0.72 on average with ada-002, and the best match 0.64 in the median with 3-large. So without a
 calibration, an average document that isn't migrated yet beats the best one that is. It's the same on SciFact
 (0.73 and 0.62) and NFCorpus (0.72 and 0.50).
+
+## 2026-12-31: last check against the results
+Went through the paper, the README and these notes once more, with the files in results/ next to them.
+
+- The E2 prediction of 21 December never got its outcome: HELD. It was about NFCorpus and FiQA in the MiniLM
+  migration. Nothing is missing there, and dual_tail_hybrid is at most 0.0036 from exact search. In the OpenAI
+  migration, which came later, it's up to 0.0077 away (FiQA, efSearch = 100).
+- All 28 predictions, the way the paper counts them: 18 right, 5 partly right, 5 wrong.
+  - Right: NFCorpus 1 and 2, E2, ada-002 2 and 3, E4 2, and nos. 6, 7 and 9 to 18.
+  - Partly: NFCorpus 3 (not with the low-rank adapter), ada-002 1, E4 1 and 3, and no. 4.
+  - Wrong: nos. 1, 2, 3, 5 and 8.
+- The index building times in the 21 December notes are from E2's first run. In the rerun, which is what's in
+  results/, rebuilding the mixed index takes 90-94 s and adding to the new one 2-19 s (FiQA -> 3-large).
+- Breaking RRF's ties by doc id beats "the bigger side first" at 5 of 72 stages, by 0.0033 at most. The paper
+  said 4, because one of the five is only 0.00006.
+
+Said too strongly before, in the README or in a draft of the paper:
+- dual_tail never worse than the old index: never significantly. It's below it at 10 of 72 stages, by 0.0043 at
+  most.
+- A reference set as good as the migrated docs: only on BEIR. On Quora the z-score version is up to 4.6% below
+  the line, dual_tail 0.8%.
+- Codes for free: 16x codes cost up to 0.0043 on FiQA and 0.0029 on Quora, and I only tried p = 0.1, 0.4 and 0.8.
+- Little to gain before 20%: not on the two biggest upgrades. With popular docs first, dual_tail is already 0.021
+  (FiQA -> MPNet) and 0.031 (FiQA -> 3-large) above the old index at 10%.
+
+And one thing I hadn't written down: E2 has dual_tail but not dual_fused, which the recipe uses. dual_fused only ran
+on HNSW for the latency numbers (14_cost.py). On FiQA it's within 0.0063 of exact search there.
+
+Two quick checks on the pilot data (SQuAD, the same three pairs, run by Claude in its sandbox like the other pilots):
+- The recipe on HNSW, set up like E2. With efSearch = 100 it's at most 0.0071 below exact search, with 400 at most
+  0.0007, and it's above the old index at all 12 stages from 20% on.
+- dual_tail's line fitted on 25, 50 or 200 scores instead of 100. The AUC changes by 0.0014 at most. With 10 scores
+  it's 0.0020, with 400 it's 0.0040.
+BEIR is next.
+
+## 2026-12-31: the recipe on HNSW, and how many scores for the line (BEIR)
+Ran 23_last_checks.py, 8 minutes for all 12 pairs. No predictions this time. With exact search the recipe gives
+E7's numbers again and 100 scores give E1's (max difference 0 for both).
+
+The recipe on HNSW, set up like E2, with efSearch = 100 / 200 / 400:
+- At most 0.0069 / 0.0016 / 0.0011 below exact search, and 0.0008 / 0.0002 / 0.0000 on average.
+- Above the old index, which is on HNSW too, at 48 of 48 stages from 20% on. By 0.0038 at least.
+- Where the old index is over 5% behind, p* is 0.2 to 0.6, the same range as with exact search.
+- Up to 20% / 13% / 6% of the results are missing. In E2 nothing was missing at any stage, with indexes built the
+  same way, the same filter sizes and the same rule for scanning, so it has to be the order. With popular docs
+  first, the filter depends on the queries. Probably the docs near a query are mostly migrated early, so later on
+  the walk meets few that aren't (Lecture 8 calls that negative correlation). nDCG@10 barely notices.
+  21_paper_numbers.py prints the missing share per stage now.
+
+The line fitted on 10 to 400 scores instead of 100 (exact search, random order, 3 seeds):
+- The AUC changes by 0.0022 at most with 25 to 200 scores, and by 0.0037 at most with 10 or 400.
+- Too many is worse than too few. With 400 the worst stage is 0.022 below the straight line, with 10 it's 0.010,
+  the same as with 100. The line is there for the top 10, and the 400th best score is far away from that.
+
+Both used to be limitations in the paper. They're results now.

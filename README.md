@@ -9,7 +9,8 @@ random document scores 0.72 on average with `text-embedding-ada-002`, and the be
 only 0.64 with `text-embedding-3-large`. This project measures what to do in the meantime, on 13 migrations:
 three BEIR datasets with two old models and two upgrades each, and Quora with 523,000 documents.
 
-Course project for CSC2508.
+Course project for CSC2508 (University of Toronto). This is the code, the results and the lab notebook
+behind the report *Keeping Old Vectors: Hybrid Query Serving during Embedding Model Migration*.
 
 ![Quality at every stage of 12 migrations](figures/paper_curves.png)
 
@@ -22,7 +23,7 @@ Black dashes: a straight line from the old index to the finished rebuild.*
   index and merging them with RRF is a common default. But no document is in both lists, so RRF just
   alternates between them, and half of every top 10 comes from the migrated documents even when
   they're 5% of the corpus. Even with ties broken in its favor it's below the old index alone at 64 of
-  the 72 mid-migration stages, and below a calibrated merge at all 72.
+  the 72 mid-migration stages (70 of 78 with Quora), and below a calibrated merge at all of them.
 - **Merging by calibrated scores puts you on a straight line.** With 40% of the documents
   re-embedded you get about 40% of the upgrade's gain. All 72 stages are within 0.01 of the line,
   and so are the 6 on Quora.
@@ -37,13 +38,14 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 - **The old vectors are still worth something when the upgrade is small.** Scoring documents with
   both models beats the finished migration on 7 of 7 pairs where the new model is up to 0.035
   better, and on 1 of 5 where it's better by more.
-- **Put together, that's a recipe that never did worse than waiting.** Re-embed popular documents
-  first and keep the old index until 20% is done. Then merge by calibrated scores, and keep some of
-  the old model's score, with a weight chosen on past queries. From there it was above the old index
-  at all 52 stages of the 13 migrations. Where there was something to gain, it had 95% of the
-  rebuild's quality with 20 to 60% of the documents re-embedded.
+- **Put together, that's a recipe that beat the old index in all 13 migrations.** Re-embed popular
+  documents first and keep the old index until 20% is done. Then merge by calibrated scores, and keep
+  some of the old model's score, with a weight chosen on past queries. From there it was above the old
+  index at all 52 stages, significantly at 35. Where the old index was more than 5% behind, it had 95%
+  of the rebuild's quality with 20 to 60% of the documents re-embedded. It works on HNSW as well.
 - **The old vectors can shrink 16 times.** Once a document is migrated its old vector can become a
-  small code without losing quality, if the calibration is done in two steps.
+  small code. With the calibration done in two steps, that cost at most 0.0043 nDCG@10 on FiQA and
+  Quora.
 - **The extra searches are cheap.** On Quora the calibrated merge takes 1.4 ms per query on one core
   instead of 0.4 ms, or 0.5 ms with the searches side by side. Encoding the query with a second
   model costs more: 8.5 to 42.5 ms on the CPU, depending on the model.
@@ -74,6 +76,7 @@ Black dashes: a straight line from the old index to the finished rebuild.*
 | RQ2 follow-up | Why does HNSW lose the native documents? | 15 | Done |
 | Scale | Does it hold with 523k documents (Quora)? | 12, 13, 14, 18 | Done |
 | RRF ties | How bad is RRF when ties go its way? | 19 | Done |
+| Last checks | Does the recipe work on HNSW? How many scores does the line need? | 23 | Done |
 
 `NOTES.md` is the lab notebook, with the predictions that were committed before running things.
 
@@ -116,6 +119,7 @@ uv run python scripts/02_embed.py --kinds log --models mpnet bge   # past querie
 uv run python scripts/18_run_e7.py                      # E7
 uv run python scripts/19_rrf_ties.py                    # RRF with ties broken every way
 uv run python scripts/20_recipe.py                      # the whole recipe, from the saved scores
+uv run python scripts/23_last_checks.py                 # the recipe on HNSW, and the line's number of scores
 
 # figures
 uv run python scripts/06_plot_e1.py
@@ -145,9 +149,9 @@ uv run python scripts/05_run_e1.py --old-model ada002 --adapters procrustes
 ```
 
 `06`, `07`, `08`, `10` to `15`, `18` and `19` take `--old-model ada002` as well. Those results go to
-`results/from_ada002/` and `figures/from_ada002/`. The key is read from the environment and never
-written to disk. An API model can change behind the same name, so the cached vectors (with their
-dates in `info.json`) are the record of what was measured.
+`results/from_ada002/` and `figures/from_ada002/`. `17` and `20` to `23` cover both migrations in one go.
+The key is read from the environment and never written to disk. An API model can change behind the same
+name, so the cached vectors (with their dates in `info.json`) are the record of what was measured.
 
 ### The scale test
 
@@ -189,8 +193,10 @@ others already paid for and published on Hugging Face (19 GB). I haven't run it.
 `dual_tail` is the main one. For each query it searches *M* with both models (the old index still
 has *M*'s old vectors), pairs the *r*-th best *A* score with the *r*-th best *B* score for
 *r* = 1 to 100, and fits a line through those pairs. The line moves *U*'s scores onto *B*'s scale,
-and the two lists can be merged. It needs no labels and one extra search. Two groups worked on the
-same problem at the same time and came to similar merges:
+and the two lists can be merged. It needs no labels and one extra search. 100 isn't a magic number: with
+25 to 200 scores, the area under nDCG@10-vs-*p* changes by 0.0022 at most (`23_last_checks.py`).
+
+Two groups worked on the same problem at the same time and came to similar merges:
 [PoTAS](https://arxiv.org/abs/2611.39198) and Weaviate's reference z-score fusion (both late 2026).
 
 The paper uses plainer names: `dual_tail` is *tail calibration*, `dual_fused` *both models' scores*, `dual_sized`
@@ -222,7 +228,7 @@ space. ARR is the adapter's recall@10 divided by what MPNet gets on its own inde
 | Low-rank affine | 0.308 | 0.983 | 2.6 µs |
 | Residual MLP | 0.482 | 0.992 | 7.1 µs |
 
-The speed matches the paper, the accuracy doesn't. Every adapter does a bit worse than plain MiniLM
+The speed matches the paper, the accuracy doesn't. Every adapter does worse than plain MiniLM
 search. An adapter moves the query, but the documents are still MiniLM vectors, and on AG News the
 two models only share about half of each query's top 10. (It isn't a hard limit: in E1 the adapter
 does beat the old index for ada-002 to 3-large.)
@@ -258,17 +264,17 @@ A *p*\* of 0 means the old model was already within 5% of the new one, so there 
 `dual_rrf` needs 1.0 everywhere even at its best (see below).
 Mid-migration, no other strategy is significantly better than `dual_tail` in any of 288 tests, and
 `dual_tail` is significantly better in 208. Against the old index it's significantly better at 22 of
-72 stages and never worse.
+72 stages and never significantly worse (it's below it at 10 of them, by 0.0043 at most).
 
 ![Distance from the straight line](figures/paper_line_and_rrf.png)
 
 *Left: nDCG@10 minus the straight line from old index to rebuild, all 12 pairs (thin) and their mean.
-RRF is drawn at its best, and the dotted line is its mean when ties are broken at random. Right:
+RRF is drawn at its best, and the dotted line is its mean with ties broken by document id. Right:
 share of the top 10 that are migrated documents. An unbiased merge sits on the dashes, where that
 share equals p.*
 
 **RRF's ties.** RRF gives the *r*-th document of both lists the same score and doesn't say which one
-goes first. In E1 to E7 the evaluation broke those ties by document id, which is as good as random.
+goes first. In E1 to E7 the evaluation broke those ties by document id, which is arbitrary.
 It makes a big difference, so `19_rrf_ties.py` tries every way:
 
 | Who goes first | Stages below the old index | Worst stage | Worst stage on Quora |
@@ -280,7 +286,7 @@ It makes a big difference, so `19_rrf_ties.py` tries every way:
 
 RRF at its best is the fair comparison, and the one in the figures. It's significantly below
 `dual_tail` at all 72 stages, by 0.045 on average, and significantly below the old index at 49. It's
-only above the old index late in the migration, mostly on the biggest upgrades.
+above the old index at 8 stages, none of them before *p* = 0.4 and most on the two biggest upgrades.
 
 Recall@100 can't depend on ties at all, because RRF's top 100 is always the first 50 of each list. There it's
 below the old index at 49 of 72 stages too.
@@ -298,13 +304,13 @@ efConstruction = 200, efSearch = 100, 200 and 400.
 Filtered HNSW search is the weak spot. With 5% of the documents migrated, a filtered walk ends
 before finding enough of them (up to 14% of results missing), which wrecks the calibration line:
 `dual_tail` drops up to 0.047 below the old index. `dual_tail_hybrid` scans lists under 10% of the
-corpus exactly, and then stays within 0.008 of exact search everywhere.
+corpus exactly, and then stays within 0.008 of exact search everywhere. The whole recipe on HNSW is under E7.
 
 For RQ2, recall in the mixed index is split into native and translated documents. With 5% migrated
 and efSearch = 100, HNSW finds 93.2% of the native documents that exact search returns and 98.1% of
 the translated ones, averaged over the MiniLM pairs. The gap comes from bge-small, shrinks as more
-documents are migrated, and a longer candidate list doesn't fully close it: on FiQA it's 81% against
-93% at efSearch = 100, and still 88% against 97% at 400.
+documents are migrated, and a longer candidate list doesn't fully close it: on FiQA it's 80.6%
+against 92.8% at efSearch = 100, and still 88.5% against 96.6% at 400.
 
 ### E3: re-embedding order
 
@@ -328,11 +334,13 @@ the small corpora (up to +0.06), where the adapter gets more varied training pai
 without, and `dual_refz` and `dual_tail_ref` embed a separate reference set with both models
 instead. With a random order it hardly matters. Once documents are migrated topic by topic, the
 migrated ones no longer look like the rest, and calibrating without shared documents is
-significantly worse on all 12 pairs. A bought reference set does about as well as the free one.
+significantly worse on all 12 pairs. A reference set does about as well as the migrated documents on
+these datasets, but it has to be picked and embedded ahead of time. (On Quora its z-score version does
+worse, see below.)
 
 This is a missing-data problem: unmigrated documents have no new-model score. With a random order
 they're missing completely at random. With any other order, whether a score is missing depends on
-the old vectors, and only a comparison on the same documents stays fair.
+the old vectors, and it takes documents scored by both models to see how the two scales relate.
 
 ### E5: beating the straight line
 
@@ -373,6 +381,18 @@ than 5% behind the rebuild on 8 pairs. There, the recipe gets to 95% of the rebu
 area under the curve is higher than calibrated merging in random order on all 13 pairs,
 significantly on 8.
 
+E7 uses exact search. `23_last_checks.py` runs the recipe on HNSW, set up like E2, for the 12 BEIR pairs:
+
+| efSearch | Against exact search, worst stage | Above the old index (on HNSW too) | Results missing, at most |
+| --- | --- | --- | --- |
+| 100 | −0.0069 | 48 of 48 stages | 20% |
+| 200 | −0.0016 | 48 of 48 stages | 13% |
+| 400 | −0.0011 | 48 of 48 stages | 6% |
+
+The missing results come from the order. E2 had none once small lists were scanned, as they are here, but its
+order was random. With popular documents first, the filter depends on the queries, and a walk that stays close
+to a query can run out of documents that pass it. nDCG@10 barely notices.
+
 An upgrade doesn't help every query. Averaged over the 13 pairs, the full rebuild gives 32% of the queries a
 better nDCG@10 than the old index and 19% a worse one. With the recipe it's 26% and 13% when 40% is
 re-embedded, and 32% and 14% at the end.
@@ -410,8 +430,8 @@ than full vectors, so the calibration needs two steps: full precision to code, f
 documents, then code to new model, fitted on migrated ones. After the migration the codes get a
 second job: re-ranking the new index's top 100 with a bit of the old model's opinion.
 
-On FiQA, codes 16 times smaller cost at most 0.004 nDCG@10 at any stage. With a single calibration
-step, codes 32 times smaller lose 0.13 to 0.19 at *p* = 0.8.
+On FiQA, codes 16 times smaller cost at most 0.0043 nDCG@10 (tested at *p* = 0.1, 0.4 and 0.8). With a
+single calibration step, codes 32 times smaller lose 0.13 to 0.19 at *p* = 0.8.
 
 ### Cost
 
@@ -495,8 +515,8 @@ src/
   fusion.py          E5, E6: merging three searches, ranking with both models' scores
   compress.py        E6: small codes for the old vectors
 scripts/             one per step, numbered in the order they run
-tests/               122 tests, including one that corrupts the new vectors of unmigrated
-                     documents and checks that no strategy notices
+tests/               checks on small made-up data, including one that corrupts the new vectors of
+                     unmigrated documents and makes sure that no strategy notices
 results/, figures/   what the scripts write
 NOTES.md             lab notebook: setup, predictions, outcomes
 ```
@@ -519,7 +539,7 @@ NOTES.md             lab notebook: setup, predictions, outcomes
   compatibility with mixed databases. arXiv:2611.39198, 2026.
 - Cormack, Clarke and Buettcher. Reciprocal rank fusion outperforms Condorcet and individual rank
   learning methods. SIGIR, 2009.
-- Douze et al. The Faiss library. arXiv:2401.08281, 2024.
+- Douze et al. The Faiss library. IEEE Transactions on Big Data 12(2), 2026.
 - Hua et al. Dynamically detect and fix hardness for efficient approximate nearest neighbor search.
   Proc. ACM Manag. Data 3(6), 2025.
 - Malkov and Yashunin. Efficient and robust approximate nearest neighbor search using hierarchical
